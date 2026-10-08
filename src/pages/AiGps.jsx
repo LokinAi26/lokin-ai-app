@@ -660,7 +660,7 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
       {/* Current street banner (Kendall 2026-10-02): small pill just above the
           ETA sheet showing the road the driver is actually on. */}
       {nav.route && currentStreet && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(6rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-4">
+        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(7.2rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-4">
           <div className="flex items-center gap-2 rounded-full border border-white/10 bg-black/75 px-4 py-2 backdrop-blur-xl">
             <div className="h-1.5 w-1.5 rounded-full bg-primary" />
             <div className="max-w-[70vw] truncate text-xs font-bold tracking-wide text-white/90">
