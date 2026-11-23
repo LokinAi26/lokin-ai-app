@@ -24,7 +24,6 @@ const forbidden = [
   { label: "legacy lime hex", pattern: /#AAFF00/gi },
   { label: "legacy lime HSL", pattern: /80\s+100%\s+50%/g },
   { label: "legacy lime RGB", pattern: /rgba?\(\s*(?:170|180)\s*,\s*255\s*,\s*0/gi },
-  { label: "stale pre-reskin lime #A2EB1B (superseded by LOKIN Green #8FE44E)", pattern: /#A2EB1B/gi },
 ];
 
 const violations = [];
@@ -36,6 +35,33 @@ for (const file of sourceFiles) {
   }
 }
 assert(violations.length === 0, `Forbidden redesign values remain: ${JSON.stringify(violations)}`);
+
+// #A2EB1B is Official Lokin Lime_247: permitted ONLY as the GPS route line
+// (AGENTS.md brand lock — never UI chrome). Every occurrence outside the two
+// route renderers' route-line lines is a violation.
+const LIME = /#A2EB1B/i;
+const limeAllowlist = [
+  {
+    file: "src/components/LiveVectorMap.jsx",
+    lineOk: (line) => /const LOKIN_LIME_ROUTE\s*=/.test(line) || line.trimStart().startsWith("//"),
+  },
+  {
+    file: "src/components/RoadMatchedMap.jsx",
+    lineOk: (line) => line.includes("<polyline") && line.includes("lokin-route-pulse"),
+  },
+];
+const limeViolations = [];
+for (const file of sourceFiles) {
+  const relative = path.relative(root, file);
+  const allowed = limeAllowlist.find((entry) => entry.file === relative);
+  const lines = fs.readFileSync(file, "utf8").split("\n");
+  lines.forEach((line, index) => {
+    if (LIME.test(line) && !(allowed && allowed.lineOk(line))) {
+      limeViolations.push({ file: relative, line: index + 1 });
+    }
+  });
+}
+assert(limeViolations.length === 0, `#A2EB1B (Official Lokin Lime_247) used outside the GPS route line: ${JSON.stringify(limeViolations)}`);
 
 const css = read("src/index.css");
 assert(css.includes("--primary: 95 97% 55%"), "Global primary token is not the reskin-approved value.");

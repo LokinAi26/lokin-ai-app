@@ -65,12 +65,18 @@ assert(!/workStatus\s*===\s*["']paused["'][\s\S]{0,180}navigate\(["']\/break-tim
 const homeSource = fs.readFileSync(new URL("../src/pages/Home.jsx", import.meta.url), "utf8");
 const voiceSource = fs.readFileSync(new URL("../src/components/GlobalVoiceAssistant.jsx", import.meta.url), "utf8");
 const workSheetSource = fs.readFileSync(new URL("../src/components/WorkModeSheet.jsx", import.meta.url), "utf8");
+const workStatusStoreSource = fs.readFileSync(new URL("../src/lib/workStatusStore.js", import.meta.url), "utf8");
 
 assert(voiceSource.includes('work_status: "paused", break_active: true'), "explicit Pause must activate Break Time");
 assert(voiceSource.includes('work_status: "working", break_active: false'), "voice Resume must clear break_active");
 assert(voiceSource.includes('work_status: "off", break_active: false'), "voice Tap Out must clear break_active");
-assert(homeSource.includes('work_status: "working", break_active: false'), "Home Resume must clear break_active");
-assert(homeSource.includes('work_status: "off", break_active: false'), "Home Tap Out must clear break_active");
+// Home writes session state through the workStatusStore helper instead of an
+// inline object literal. The contract is the same pair of values: the helper
+// must persist the caller's patch alongside the status, and Home must pass
+// break_active: false on both Resume and Tap Out.
+assert(workStatusStoreSource.includes("work_status: status, ...patch"), "workStatusStore must persist the caller's patch (incl. break_active) with the status write");
+assert(homeSource.includes('setWorkStatusOptimistic(prefs, "working", { break_active: false })'), "Home Resume must clear break_active");
+assert(homeSource.includes('setWorkStatusOptimistic(prefs, "off", { break_active: false })'), "Home Tap Out must clear break_active");
 assert(workSheetSource.includes('break_active: false'), "Start Work must clear stale break_active");
 
 const coldRestoreCases = [
