@@ -92,9 +92,9 @@ def build_query(s, w, n, e):
     bbox = f"{s:.5f},{w:.5f},{n:.5f},{e:.5f}"
     return (
         f"[out:json][timeout:{QUERY_TIMEOUT}];"
-        f'(way["building"~"retail|commercial|supermarket|warehouse"]({bbox});'
+        f'(way["building"~"retail|commercial|supermarket|warehouse|hospital"]({bbox});'
         f'way["shop"]({bbox});'
-        f'way["amenity"~"restaurant|fast_food|cafe"]({bbox}););'
+        f'way["amenity"~"restaurant|fast_food|cafe|hospital|clinic|doctors|pharmacy|bank|atm|fuel"]({bbox}););'
         f"out geom tags {PER_TILE_CAP};"
     )
 
@@ -157,6 +157,40 @@ def ring_area_deg2(ring):
     return abs(s / 2)
 
 
+MEDICAL_AMENITIES = ["hospital", "clinic", "doctors", "pharmacy", "dentist"]
+FOOD_AMENITIES = ["restaurant", "fast_food", "cafe", "bar", "pub", "food_court", "ice_cream"]
+FINANCE_AMENITIES = ["bank", "atm", "bureau_de_change"]
+GROCERY_SHOPS = ["supermarket", "convenience", "grocery"]
+
+
+def category_of(tags):
+    """Mirror of categoryOf() in src/lib/retailExtrusion.js (Kendall
+    2026-12-09 label color-coding): amenity -> shop -> building use,
+    real OSM tags only, "" when unclassifiable."""
+    amenity = tags.get("amenity") or ""
+    if amenity in MEDICAL_AMENITIES:
+        return "medical"
+    if amenity in FOOD_AMENITIES:
+        return "food"
+    if amenity in FINANCE_AMENITIES:
+        return "finance"
+    if amenity == "fuel":
+        return "fuel"
+    shop = tags.get("shop") or ""
+    if shop in GROCERY_SHOPS:
+        return "grocery"
+    if shop:
+        return "shop"
+    building = tags.get("building") or ""
+    if building == "hospital":
+        return "medical"
+    if building == "supermarket":
+        return "grocery"
+    if building in ("retail", "commercial"):
+        return "shop"
+    return ""
+
+
 def elements_to_features(elements):
     feats = []
     for el in elements or []:
@@ -177,6 +211,8 @@ def elements_to_features(elements):
             "properties": {
                 "id": f"w{el.get('id')}",
                 "name": tags.get("name") or tags.get("brand") or "",
+                "brand": tags.get("brand") or "",
+                "category": category_of(tags),
                 "height_m": round(height, 1),
                 "estimated": estimated,
             },

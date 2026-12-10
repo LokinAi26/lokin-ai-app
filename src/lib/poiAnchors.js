@@ -8,8 +8,8 @@
 // then brand-tagged over generic, then driver distance.
 //
 // Rendering: a single Mapbox custom layer. Each anchor is a camera-facing
-// billboard badge (green ring + brand initials, beta brand marks — no scraped
-// logos) floating above its rooftop, with a faint vertical leader line from
+// billboard badge (category-colored ring + the building's FULL real name,
+// no scraped logos) floating above its rooftop, with a faint vertical leader line from
 // the roof to the badge. One draw call, preallocated buffers, zero per-frame
 // allocation outside the vertex rebuild. Depth-tested against buildings at
 // every pitch (badges never punch through the 3D massing).
@@ -112,6 +112,10 @@ export function getPoiAnchors(map, routeCoords, driverCoord) {
       roofH: Number.isFinite(roofH) && roofH > 0 ? roofH : 7, // same 7 m retail fallback as the extrusion layer
       name,
       brand: String(props.brand || "").trim(),
+      // Real OSM-derived category from the extrusion source ("" when the
+      // feature carries none — e.g. the bundled static cache predates the
+      // category property; the badge then keeps the neutral green ring).
+      category: String(props.category || "").trim(),
       initials: brandInitials(name),
     };
     let corridorD;
@@ -140,13 +144,54 @@ export function getPoiAnchors(map, routeCoords, driverCoord) {
   return out.slice(0, POI_MAX);
 }
 
-// ---- Brand-mark badge atlas ------------------------------------------------
-// One canvas per anchor (128px): dark disc, LOKIN-green ring, brand initials,
-// micro name. Packed 4x3 into a single GL texture; UVs baked per quad.
+// ---- POI name-label badge atlas --------------------------------------------
+// One canvas per anchor (128px): dark disc, category-colored ring, and the
+// FULL real building name wrapped and sized to read at driving zoom.
+// (Kendall 2026-12-09: the old design — big initials + the name as 15px
+// micro text truncated at 14 chars — carried no usable information. His
+// condition for keeping the badges: the circle actually says the real
+// name, readable, e.g. passing McDonald's the circle says McDonald's.)
+// Packed 4x3 into a single GL texture; UVs baked per quad.
 
 const CELL = 128;
 const ATLAS_COLS = 4;
 const ATLAS_ROWS = 3;
+
+// Category ring colors (Kendall's settled palette, 2026-12-09): the color
+// itself carries the meaning at a glance. Categories outside the palette
+// (shop, fuel, unknown) keep the LOKIN-green brand ring.
+export const POI_CATEGORY_COLORS = {
+  medical: "#4DA3FF", // hospital / clinic / pharmacy — blue
+  food: "#FF9F43", // restaurant / cafe / fast food — orange
+  finance: "#FFC94D", // bank / ATM — gold
+  grocery: "#B07FE8", // supermarket / convenience — purple
+};
+
+function ringColorFor(anchor) {
+  return POI_CATEGORY_COLORS[anchor?.category] || GREEN;
+}
+
+// Greedy word-wrap of the real name into at most maxLines lines that each
+// fit maxWidth at the current canvas font. Returns null when it cannot fit.
+function wrapName(g, name, maxWidth, maxLines) {
+  const words = String(name || "").trim().split(/\s+/).filter(Boolean);
+  if (!words.length) return null;
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const next = line ? `${line} ${word}` : word;
+    if (g.measureText(next).width <= maxWidth) {
+      line = next;
+    } else {
+      if (line) lines.push(line);
+      if (g.measureText(word).width > maxWidth) return null; // single word too wide
+      line = word;
+      if (lines.length >= maxLines) return null;
+    }
+  }
+  if (line) lines.push(line);
+  return lines.length <= maxLines ? lines : null;
+}
 
 function drawBadge(anchor) {
   const c = document.createElement("canvas");
@@ -155,29 +200,54 @@ function drawBadge(anchor) {
   const g = c.getContext("2d");
   const cx = CELL / 2;
   const cy = CELL / 2;
+  const ring = ringColorFor(anchor);
   // Disc
   g.beginPath();
   g.arc(cx, cy, 56, 0, Math.PI * 2);
   g.fillStyle = "rgba(6,10,6,0.92)";
   g.fill();
-  // Green ring
+  // Category ring
   g.lineWidth = 6;
-  g.strokeStyle = GREEN;
-  g.shadowColor = GREEN;
+  g.strokeStyle = ring;
+  g.shadowColor = ring;
   g.shadowBlur = 14;
   g.stroke();
   g.shadowBlur = 0;
-  // Initials
-  g.fillStyle = "#f2ffe6";
-  g.font = "800 46px system-ui, -apple-system, sans-serif";
+  // Full real name: largest font (from a fixed ladder) whose wrapped lines
+  // fit inside the disc; only as a last resort at the smallest size does
+  // the final line ellipsize — it is still the building's real name.
+  g.fillStyle = "#ffffff";
   g.textAlign = "center";
   g.textBaseline = "middle";
-  g.fillText(anchor.initials, cx, cy - 8);
-  // Micro name
-  const label = anchor.name.length > 14 ? anchor.name.slice(0, 13) + "…" : anchor.name;
-  g.fillStyle = GREEN;
-  g.font = "700 15px system-ui, -apple-system, sans-serif";
-  g.fillText(label.toUpperCase(), cx, cy + 30);
+  const maxWidth = 88;
+  const maxLines = 3;
+  let lines = null;
+  let fontSize = 15;
+  for (const size of [30, 26, 22, 19, 16, 15]) {
+    g.font = `800 ${size}px system-ui, -apple-system, sans-serif`;
+    lines = wrapName(g, anchor.name, maxWidth, maxLines);
+    if (lines) {
+      fontSize = size;
+      break;
+    }
+    lines = null;
+  }
+  if (!lines) {
+    fontSize = 13;
+    g.font = `800 ${fontSize}px system-ui, -apple-system, sans-serif`;
+    lines = wrapName(g, anchor.name, maxWidth, maxLines) || [
+      String(anchor.name || "").slice(0, 24),
+    ];
+    const last = lines[lines.length - 1];
+    if (g.measureText(last).width > maxWidth) {
+      lines[lines.length - 1] = `${last.slice(0, Math.max(1, last.length - 2))}…`;
+    }
+  }
+  const lineHeight = fontSize * 1.14;
+  const startY = cy - ((lines.length - 1) * lineHeight) / 2;
+  lines.forEach((text, i) => {
+    g.fillText(text, cx, startY + i * lineHeight);
+  });
   return c;
 }
 
@@ -245,7 +315,9 @@ export function createPoiAnchorLayer() {
 
   const setAnchors = (anchors) => {
     const list = Array.isArray(anchors) ? anchors : [];
-    const sig = list.map((a) => a.name).join("|");
+    // Signature includes the category: a recolor (same names, new
+    // categories) must rebuild the atlas too.
+    const sig = list.map((a) => `${a.name}:${a.category || ""}`).join("|");
     state.anchors = list;
     if (sig !== state.signature) {
       state.signature = sig;
@@ -288,8 +360,18 @@ export function createPoiAnchorLayer() {
       let dx = mc.x - cam.x;
       let dy = mc.y - cam.y;
       const len = Math.hypot(dx, dy) || 1;
+      // Billboard right vector, in the (east, north) offsets that `at()`
+      // consumes below. Mercator y grows SOUTHWARD, so the view
+      // direction in (east, north) is (dx, -dy); a viewer's right hand
+      // is that direction rotated to (view_north, -view_east), i.e.
+      // rx = -dy and ry = -dx. The pre-2026-12-09 code used ry = +dx:
+      // correct facing north/south, MIRRORED facing east/west — the
+      // backwards badge text Kendall kept seeing (the 2026-09-28 "fix"
+      // flipped the wrong axis and was never device-verified). Both
+      // components are negated dy/dx as derived here; do not "simplify"
+      // one sign without re-deriving the other.
       rx = -(dy / len);
-      ry = dx / len;
+      ry = -(dx / len);
     } catch {
       // North-facing fallback; anchors still draw.
     }

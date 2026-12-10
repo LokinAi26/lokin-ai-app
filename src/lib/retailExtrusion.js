@@ -1,6 +1,8 @@
 // Retail building extrusions — real store buildings in 3D.
 //
-// Data: OpenStreetMap building footprints with retail/commercial tags.
+// Data: OpenStreetMap building footprints with retail/commercial tags
+// (plus medical/finance/fuel amenities since 2026-12-09 — see
+// buildOverpassQuery and categoryOf for the label color-coding data).
 // Primary source is a STATIC local cache (public/data/retail-cache.geojson),
 // built from real OSM data by scripts/build-retail-cache.py — the layer draws
 // instantly from it and never depends on a live map-data service at view time.
@@ -91,6 +93,33 @@ function ringAreaDeg2(ring) {
   return Math.abs(sum / 2);
 }
 
+// Business category for the POI label color-coding (Kendall 2026-12-09:
+// hospital blue, restaurant orange, bank gold, grocery purple). Derived
+// ONLY from real OSM tags, with the precedence amenity → shop → building
+// use. Returns "" when the tags carry no classifiable use — the label
+// then keeps the neutral LOKIN-green treatment. Never guessed from a name.
+const MEDICAL_AMENITIES = ["hospital", "clinic", "doctors", "pharmacy", "dentist"];
+const FOOD_AMENITIES = ["restaurant", "fast_food", "cafe", "bar", "pub", "food_court", "ice_cream"];
+const FINANCE_AMENITIES = ["bank", "atm", "bureau_de_change"];
+const GROCERY_SHOPS = ["supermarket", "convenience", "grocery"];
+
+export function categoryOf(tags) {
+  const t = tags || {};
+  const amenity = String(t.amenity || "");
+  if (MEDICAL_AMENITIES.includes(amenity)) return "medical";
+  if (FOOD_AMENITIES.includes(amenity)) return "food";
+  if (FINANCE_AMENITIES.includes(amenity)) return "finance";
+  if (amenity === "fuel") return "fuel";
+  const shop = String(t.shop || "");
+  if (GROCERY_SHOPS.includes(shop)) return "grocery";
+  if (shop === "department_store" || shop) return "shop";
+  const building = String(t.building || "");
+  if (building === "hospital") return "medical";
+  if (building === "supermarket") return "grocery";
+  if (building === "retail" || building === "commercial") return "shop";
+  return "";
+}
+
 function waysToGeoJSON(elements) {
   const features = [];
   for (const el of elements || []) {
@@ -108,6 +137,7 @@ function waysToGeoJSON(elements) {
         id: `w${el.id}`,
         name: tags.name || tags.brand || "",
         brand: tags.brand || "",
+        category: categoryOf(tags),
         height_m: parseHeight(tags),
         estimated: !tags.height && !tags["building:levels"],
       },
@@ -332,7 +362,10 @@ class RetailExtrusion {
     const w = c.lng - dLon;
     const e = c.lng + dLon;
     const bbox = `${s.toFixed(5)},${w.toFixed(5)},${n.toFixed(5)},${e.toFixed(5)}`;
-    return `[out:json][timeout:20];(way["building"~"retail|commercial|supermarket|warehouse"](${bbox});way["shop"](${bbox});way["amenity"~"restaurant|fast_food|cafe"](${bbox}););out geom tags ${MAX_BUILDINGS};`;
+    // Widened 2026-12-09 (Kendall): hospitals/clinics/pharmacy/banks/fuel
+    // are fetched too, so their labels can carry the category colors —
+    // before this they were not in the dataset at all.
+    return `[out:json][timeout:20];(way["building"~"retail|commercial|supermarket|warehouse|hospital"](${bbox});way["shop"](${bbox});way["amenity"~"restaurant|fast_food|cafe|hospital|clinic|doctors|pharmacy|bank|atm|fuel"](${bbox}););out geom tags ${MAX_BUILDINGS};`;
   }
 
   async fetchOnce(endpoint, q) {
@@ -419,6 +452,12 @@ class RetailExtrusion {
             filter: ["!=", ["get", "name"], ""],
             layout: {
               "text-field": ["get", "name"],
+              // Explicit font stack (2026-12-09 names audit): without a
+              // text-font the layer inherits the GL default, which may not
+              // resolve against the Mapbox Standard style's glyph endpoint
+              // — geometry renders, text silently doesn't. Same stack the
+              // delivery-stop labels already render with on this style.
+              "text-font": ["Noto Sans Regular"],
               "text-size": ["interpolate", ["linear"], ["zoom"], 14.5, 10, 17, 13],
               "text-anchor": "center",
               "text-justify": "center",
