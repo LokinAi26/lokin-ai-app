@@ -1014,6 +1014,7 @@ export default function LiveVectorMap({
   const ribbonRef = useRef(null);
   const poiLayerRef = useRef(null);
   const poiRefreshTimer = useRef(null);
+  const poiBackstopTimer = useRef(null);
   const poiIdleArmedRef = useRef(false);
   // Showcase orbit — native animation chain (Map3DElement flyCameraAround
   // pattern). One easeTo per orbit segment, chained on completion, supervised
@@ -1077,14 +1078,23 @@ export default function LiveVectorMap({
   qualityRef.current = quality;
   callbacksRef.current = { onReady, onUnavailable };
 
+  // Name-layers gate (2026-12-09 HUD pass): the retail store-name labels
+  // and the POI badges are the map's building/place names. "Performance"
+  // quality strips them — but cinematic is Kendall's "everything in
+  // clear" view (names included), so while cinematic is on, the name
+  // layers run as if quality were balanced. Outside cinematic the
+  // driver's saved quality choice rules exactly as before.
+  function nameLayersAllowed() {
+    return style3dRef.current && (qualityRef.current !== "performance" || cinematicRef.current);
+  }
+
   // POI brand-mark anchors (Kendall's call 2026-09-27 — ship brand marks).
   // Anchors derive from the retail-extrusion OSM dataset (no second fetch):
   // named/brand-tagged buildings within 500 m of the route, ranked, max 12.
   function refreshPoiAnchors() {
     const map = mapRef.current;
     if (!map || !loadedRef.current || !map.isStyleLoaded()) return;
-    const allowed =
-      style3dRef.current && qualityRef.current !== "performance" && map.getZoom() >= POI_MIN_ZOOM;
+    const allowed = nameLayersAllowed() && map.getZoom() >= POI_MIN_ZOOM;
     if (!allowed) {
       try {
         if (map.getLayer(POI_LAYER_ID)) map.removeLayer(POI_LAYER_ID);
@@ -1125,8 +1135,20 @@ export default function LiveVectorMap({
           poiIdleArmedRef.current = true;
           map.once("idle", () => {
             poiIdleArmedRef.current = false;
+            window.clearTimeout(poiBackstopTimer.current);
             schedulePoiRefresh();
           });
+          // Hard backstop (2026-12-09 names fix): while driving, the
+          // follow camera eases almost continuously, so "idle" can starve
+          // for a whole drive and the name badges never populate. If the
+          // map has not settled within 2.5 s, refresh anyway — the anchor
+          // query is cheap and the set is capped at 12.
+          window.clearTimeout(poiBackstopTimer.current);
+          poiBackstopTimer.current = window.setTimeout(() => {
+            if (!poiIdleArmedRef.current) return;
+            poiIdleArmedRef.current = false;
+            refreshPoiAnchors();
+          }, 2500);
           return;
         }
       } catch {
@@ -1380,7 +1402,7 @@ export default function LiveVectorMap({
             meshBuilder.startAnimations();
           }
           retailExtrusion.map = map;
-          retailExtrusion.setEnabled(style3dRef.current && qualityRef.current !== "performance");
+          retailExtrusion.setEnabled(nameLayersAllowed());
         });
 
         map.on("error", (event) => {
@@ -1425,6 +1447,7 @@ export default function LiveVectorMap({
       }
       poiLayerRef.current = null;
       window.clearTimeout(poiRefreshTimer.current);
+      window.clearTimeout(poiBackstopTimer.current);
       mapArchitect.destroy();
       baggz247Master.destroy();
       meshBuilder.destroy();
@@ -1498,10 +1521,15 @@ export default function LiveVectorMap({
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
-    mapArchitect.setQuality(!style3d ? "performance" : quality);
-    retailExtrusion.setEnabled(style3d && quality !== "performance");
+    // Cinematic override (2026-12-09): with cinematic on, a saved
+    // "performance" quality must not strip the 3D buildings or the name
+    // layers — cinematic presents as balanced. Non-cinematic behavior is
+    // unchanged: the saved quality rules exactly as before.
+    const effectiveQuality = cinematic && quality === "performance" ? "balanced" : quality;
+    mapArchitect.setQuality(!style3d ? "performance" : effectiveQuality);
+    retailExtrusion.setEnabled(style3d && effectiveQuality !== "performance");
     refreshPoiAnchors();
-  }, [style3d, quality]);
+  }, [style3d, quality, cinematic]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1545,6 +1573,28 @@ export default function LiveVectorMap({
     orbitActiveRef.current = false;
     showcaseRef.current = false;
     stationarySinceRef.current = null;
+    // Cinematic engage (2026-12-09): tapping cinematic lands the camera
+    // closer, at the full pitch, right away — instead of waiting for the
+    // next GPS fix to ease it there through the follow gates. The
+    // per-fix follow zoom keeps it there afterwards.
+    if (cinematic && followDriver && !interactingRef.current) {
+      const driver = displayedRef.current.coordinate;
+      if (driver) {
+        try {
+          map.easeTo({
+            center: driver,
+            offset: driverLockOffset(map, perspective),
+            zoom: clamp(map.getZoom() + 0.55, 16.6, 17.5),
+            ...(perspective ? { pitch: preferredPitchRef.current } : {}),
+            duration: 900,
+            easing: (value) => value * value * (3 - 2 * value),
+            essential: true,
+          });
+        } catch {
+          // Map mid-teardown; the follow camera converges on the next fix.
+        }
+      }
+    }
     if (!cinematic) return undefined;
 
     const killOrbitChain = () => {
@@ -1712,9 +1762,14 @@ export default function LiveVectorMap({
       // Suppressed while the showcase orbit owns the frame — in cinematic mode the
       // follow cam drives while moving (orbit only when stationary), the orbit
       // takes over after 6 s stopped.
-      const targetZoom = perspective
+      const baseZoom = perspective
         ? clamp(16.8 - Math.max(0, Number(speedMps || 0)) * 0.012, 16.0, 16.8)
         : clamp(17.1 - Math.max(0, Number(speedMps || 0)) * 0.015, 16.1, 17.1);
+      // Cinematic lands CLOSER (Kendall 2026-12-09 live test: the view
+      // read "far away" even with the route line guiding). +0.55 zoom
+      // while cinematic is on; the parked-flicker gates below still
+      // decide whether any given fix may move the camera at all.
+      const targetZoom = cinematicRef.current ? clamp(baseZoom + 0.55, 16.6, 17.5) : baseZoom;
       // Parked-flicker gate (2026-09-27): GPS fixes keep arriving ~1 Hz while
       // stationary, and every one re-eased the camera a few centimeters. The
       // camera never settled, and with fadeDuration 0 the basemap house-number

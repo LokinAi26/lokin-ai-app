@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUp, ArrowUpLeft, ArrowUpRight, CircleCheck, CircleDot, CornerUpLeft, CornerUpRight, Flag, Lock, MapPin, Merge, Mic, Move, Navigation, PackageSearch, Pause, Power, Radar, RefreshCw, RotateCw, Route as RouteIcon, Satellite, Split, Undo2, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, ChevronDown, ChevronUp, CircleCheck, Lock, MapPin, Mic, Move, Navigation, PackageSearch, Pause, Power, Radar, RefreshCw, Route as RouteIcon, Satellite, Volume2, VolumeX } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import SatelliteRoutePreview from "@/components/SatelliteRoutePreview";
 import RoadMatchedMap from "@/components/RoadMatchedMap";
@@ -11,6 +11,7 @@ import { guardedInvoke } from "@/lib/creditGuardian";
 import useLokinNavigation from "@/hooks/useLokinNavigation";
 import { dispatchLokinCommand, LOKIN_COMMANDS } from "@/lib/lokinCommandBus";
 import { formatDistance, formatDuration } from "@/lib/navigationGeometry";
+import { laneIndicationIcon, maneuverIconForStep } from "@/lib/maneuverIcons";
 import { loadOptimizedRouteSession } from "@/lib/optimizedRouteSession";
 import { saveSessionRouteRecord } from "@/lib/sessionRouteRecord";
 import useRouteImprovementPush from "@/hooks/useRouteImprovementPush";
@@ -470,25 +471,11 @@ export default function AiGps() {
   );
 }
 
-// Turn-arrow icon for the maneuver banner, mapped from the Mapbox maneuver
-// type/modifier (2026-09-29 HUD cleanup, Google Maps reference layout).
-function maneuverTurnIcon(m) {
-  const type = String(m?.maneuver?.type || "").toLowerCase();
-  const mod = String(m?.maneuver?.modifier || "").toLowerCase();
-  if (type === "arrive") return Flag;
-  if (type === "depart") return CircleDot;
-  if (mod === "uturn") return Undo2;
-  if (type.includes("roundabout") || type.includes("rotary")) return RotateCw;
-  if (type === "merge") return Merge;
-  if (type === "fork") return Split;
-  if (mod.includes("sharp right")) return CornerUpRight;
-  if (mod.includes("sharp left")) return CornerUpLeft;
-  if (mod.includes("slight right") || type === "on ramp") return ArrowUpRight;
-  if (mod.includes("slight left")) return ArrowUpLeft;
-  if (mod.includes("right") || type === "off ramp") return ArrowRight;
-  if (mod.includes("left")) return ArrowLeft;
-  return ArrowUp;
-}
+// Turn-arrow icon for the maneuver banner, from the ONE shared mapping
+// (lib/maneuverIcons, Kendall 2026-12-09): this banner and the HUD strip
+// previously carried two disagreeing mappings, so the same turn could
+// show a different sign depending on the surface.
+const maneuverTurnIcon = maneuverIconForStep;
 
 function formatArrivalClock(remainingDurationS) {
   const s = Number(remainingDurationS);
@@ -499,6 +486,10 @@ function formatArrivalClock(remainingDurationS) {
 function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, routeLoadError, loadingStops, deliveryStops, destinationAddresses, doorPinArrived, voiceGuidance, setVoiceGuidance, guidanceAudioError, onExit }) {
   const [voicePanelOpen, setVoicePanelOpen] = useState(false);
   const [locatorOpen, setLocatorOpen] = useState(false);
+  // Pull-down turn-by-turn list under the maneuver banner (Kendall
+  // 2026-12-09): swipe down on the banner opens it, swipe up / tap closes.
+  const [maneuverListOpen, setManeuverListOpen] = useState(false);
+  const bannerTouchY = useRef(null);
   // Hands-free voice entry ("Hey LOKIN, start item locator"): the locked nav
   // surface consumes the open event so the camera homing overlay mounts ON TOP
   // of live navigation instead of navigating away mid-drive.
@@ -535,6 +526,28 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
     ? formatDistance(nav.maneuver.distance_from_driver_m)
     : "\u2014";
   const arrivalClock = formatArrivalClock(nav.remainingDurationS);
+  // Lane guidance (Kendall 2026-12-09): lanes ride on the maneuver from
+  // the navigation engine — real Mapbox lane data only, empty when the
+  // provider sent none. The strip pops in before the turn (within 1 km)
+  // and only when at least one lane is actually valid for the maneuver.
+  const maneuverLanes = Array.isArray(nav.maneuver?.lanes) ? nav.maneuver.lanes : [];
+  const showLaneStrip =
+    !arrived &&
+    maneuverLanes.length >= 2 &&
+    maneuverLanes.some((lane) => lane?.valid) &&
+    (nav.maneuver?.distance_from_driver_m == null || nav.maneuver.distance_from_driver_m <= 1000);
+  // Pull-down list rows: the maneuvers still ahead of the driver.
+  const alongNow = Number(nav.snappedPosition?.along_route_m || 0);
+  const upcomingManeuvers = (nav.route?.maneuvers || []).filter(
+    (m) => Number(m?.along_route_m || 0) >= alongNow - 5
+  );
+  // Speedometer (Kendall 2026-12-09: at the TOP, not the bottom). Speed
+  // comes from the snapped GPS fix; unknown shows "—", never a faked 0.
+  const speedRaw = nav.snappedPosition?.speed_mps ?? nav.snappedPosition?.speed;
+  const speedMph =
+    speedRaw != null && Number.isFinite(Number(speedRaw))
+      ? Math.max(0, Math.round(Number(speedRaw) * 2.23694))
+      : null;
 
   return (
     <div className="fixed left-0 top-0 z-20 box-border h-[100dvh] w-screen max-w-[100vw] min-w-0 overflow-hidden overscroll-none bg-black text-white">
@@ -582,12 +595,34 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
       )}
 
       {/* Maneuver banner (2026-09-29 HUD cleanup, Google Maps reference):
-          big turn arrow + street name + distance until turn. Lane-guidance
-          and speed-limit elements are deliberately omitted — the route
-          pipeline carries no lane or speed data, and LOKIN never invents it. */}
+          big turn arrow + street name + distance until turn. Under it: the
+          lane strip (Kendall 2026-12-09) — rendered ONLY when the route
+          pipeline delivered real lane data for this maneuver (the engine
+          now preserves Mapbox lanes; before 2026-12-09 it stripped them,
+          which is why this banner used to omit lane guidance entirely).
+          Speed-limit display stays omitted — the pipeline still carries
+          no speed-limit data, and LOKIN never invents it.
+          Swipe down on the banner (or tap it) to pull down the printed
+          turn-by-turn list; swipe up / tap again tucks it away. */}
       {nav.route && (
-        <div className="pointer-events-none absolute inset-x-0 top-[calc(0.5rem+env(safe-area-inset-top))] z-40 box-border px-[max(0.65rem,env(safe-area-inset-left))] [padding-right:max(0.65rem,env(safe-area-inset-right))]">
-          <div className="pointer-events-auto flex items-center gap-3 rounded-3xl border border-primary/30 bg-black/85 px-4 py-3 shadow-[0_10px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+        <div className="pointer-events-none absolute inset-x-0 top-[calc(0.5rem+env(safe-area-inset-top))] z-40 box-border flex flex-col gap-2 px-[max(0.65rem,env(safe-area-inset-left))] [padding-right:max(0.65rem,env(safe-area-inset-right))]">
+          <div
+            className="pointer-events-auto flex items-center gap-3 rounded-3xl border border-primary/30 bg-black/85 px-4 py-3 shadow-[0_10px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl"
+            role="button"
+            aria-expanded={maneuverListOpen}
+            aria-label="Toggle the full directions list"
+            onClick={() => setManeuverListOpen((v) => !v)}
+            onTouchStart={(e) => { bannerTouchY.current = e.touches?.[0]?.clientY ?? null; }}
+            onTouchEnd={(e) => {
+              const startY = bannerTouchY.current;
+              bannerTouchY.current = null;
+              const endY = e.changedTouches?.[0]?.clientY;
+              if (startY == null || endY == null) return;
+              const dy = endY - startY;
+              if (dy > 24) setManeuverListOpen(true);
+              else if (dy < -24) setManeuverListOpen(false);
+            }}
+          >
             <div className="flex shrink-0 flex-col items-center gap-1">
               <div className="flex h-14 w-14 items-center justify-center rounded-2xl border border-primary/40 bg-primary/10 glow-primary">
                 <TurnIcon className="h-8 w-8 text-primary" />
@@ -598,6 +633,54 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
               <div className="lokin-kicker lokin-kicker-lime">{arrived ? "ARRIVED" : "NEXT MANEUVER"}</div>
               <div className="truncate text-[clamp(1.35rem,6vw,1.8rem)] font-extrabold leading-tight text-white">{bannerStreet}</div>
             </div>
+            <div className="shrink-0 text-white/45">
+              {maneuverListOpen ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
+            </div>
+          </div>
+          {showLaneStrip && (
+            <div className="pointer-events-none flex justify-center">
+              <div className="flex items-center gap-1.5 rounded-full border border-white/10 bg-black/55 px-3 py-1.5 backdrop-blur-md" role="img" aria-label="Lane guidance for the next turn">
+                {maneuverLanes.map((lane, i) => {
+                  const LaneIcon = laneIndicationIcon(lane?.valid_indication || lane?.indications?.[0]);
+                  return <LaneIcon key={i} className={`h-5 w-5 ${lane?.valid ? "text-primary" : "text-white/30"}`} />;
+                })}
+              </div>
+            </div>
+          )}
+          {maneuverListOpen && (
+            <div className="pointer-events-auto max-h-[46vh] overflow-y-auto rounded-3xl border border-white/10 bg-black/90 px-2 py-2 shadow-[0_10px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl">
+              {upcomingManeuvers.map((m, i) => {
+                const RowIcon = maneuverIconForStep(m);
+                const untilM = Math.max(0, Number(m?.along_route_m || 0) - alongNow);
+                return (
+                  <div key={i} className="flex items-center gap-3 rounded-2xl px-2 py-2">
+                    <RowIcon className={`h-6 w-6 shrink-0 ${i === 0 ? "text-primary" : "text-white/70"}`} />
+                    <div className="min-w-0 flex-1 truncate text-sm font-semibold text-white/90">
+                      {m?.instruction || m?.road_name || "Continue"}
+                    </div>
+                    <div className="shrink-0 text-xs font-bold text-white/50">
+                      {i === 0 ? bannerDistance : formatDistance(untilM)}
+                    </div>
+                  </div>
+                );
+              })}
+              {upcomingManeuvers.length === 0 && (
+                <div className="px-3 py-2 text-sm text-white/50">No further turns.</div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Speedometer (Kendall 2026-12-09: TOP-left, level with the first
+          right-side map button — moved up from the bottom ETA area). */}
+      {nav.route && (
+        <div className="pointer-events-none absolute left-3 top-[calc(11rem+env(safe-area-inset-top))] z-40">
+          <div className="flex flex-col items-center rounded-2xl border border-white/10 bg-black/80 px-3 py-2 shadow-lg backdrop-blur-xl">
+            <div className="font-display text-2xl font-black leading-none text-white">
+              {speedMph != null ? speedMph : "\u2014"}
+            </div>
+            <div className="mt-1 text-[9px] font-extrabold tracking-[0.14em] text-white/50">MPH</div>
           </div>
         </div>
       )}
@@ -677,10 +760,12 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
         <div className="pointer-events-none absolute inset-x-0 bottom-0 z-40 box-border px-[max(0.65rem,env(safe-area-inset-left))] pb-[calc(0.65rem+env(safe-area-inset-bottom))] [padding-right:max(0.65rem,env(safe-area-inset-right))]">
           <div className="pointer-events-auto flex items-center gap-3 rounded-[1.75rem] border border-white/10 bg-black/88 px-5 py-3.5 shadow-[0_10px_36px_rgba(0,0,0,0.6)] backdrop-blur-xl">
             <div className="min-w-0 flex-1">
-              <div className="font-display text-[clamp(1.6rem,7vw,2.1rem)] font-black leading-none text-primary">
+              {/* Bigger time + mileage (Kendall 2026-12-09: the ETA pill's
+                  numbers were too small to read at a glance). */}
+              <div className="font-display text-[clamp(1.9rem,8vw,2.5rem)] font-black leading-none text-primary">
                 {arrived ? "Arrived" : formatDuration(nav.remainingDurationS)}
               </div>
-              <div className="mt-1.5 truncate text-xs font-semibold text-white/55">
+              <div className="mt-1.5 truncate text-sm font-bold text-white/75">
                 {arrived
                   ? `Destination reached${doorPinArrived ? " \u00b7 saved door pin" : ""}`
                   : `${nav.remainingDistanceM != null ? formatDistance(nav.remainingDistanceM) : "\u2014"}${arrivalClock ? ` \u00b7 ${arrivalClock}` : ""}`}

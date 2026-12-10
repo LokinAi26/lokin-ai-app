@@ -649,7 +649,20 @@ export default function RoadMatchedMap({ routeGeometry, deliveryStops = [], snap
         )}
 
         {fullscreen && (
+          // Consolidated side stack (Kendall 2026-12-09, settled order):
+          // only Cinematic + Recenter stay out front; night/day (MAP),
+          // AERIAL, the 3D view toggle, and map quality tuck into the one
+          // Layers "more" section. Ask LOKIN stays below as the copilot
+          // entry — it is not a map control.
           <div className="absolute right-3 top-[calc(11rem+env(safe-area-inset-top))] z-30 flex flex-col items-end gap-2">
+            {onActivateCinematic && (
+              <button type="button" aria-label="Activate cinematic mode" aria-pressed={cinematic} title="Enter cinematic mode" onClick={onActivateCinematic} className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur active:scale-95 ${cinematic ? "border-accent/60 bg-accent/15 text-accent" : "border-white/15 bg-black/80 text-white/80"}`}>
+                <Clapperboard className="h-4 w-4" />
+              </button>
+            )}
+            <button type="button" aria-label="Recenter on driver" title="Recenter" onClick={() => { resetView(); setMapMenuOpen(false); }} className="flex h-10 w-10 items-center justify-center rounded-full border border-primary/40 bg-black/80 text-primary shadow-lg backdrop-blur active:scale-95">
+              <Crosshair className="h-4 w-4" />
+            </button>
             <button type="button" aria-label="Map options" aria-expanded={mapMenuOpen} onClick={() => setMapMenuOpen((v) => !v)} className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur active:scale-95 ${mapMenuOpen ? "border-primary/50 bg-primary/15 text-primary" : "border-white/15 bg-black/80 text-white/80"}`}>
               <Layers3 className="h-4 w-4" />
             </button>
@@ -658,27 +671,17 @@ export default function RoadMatchedMap({ routeGeometry, deliveryStops = [], snap
                 <div className="flex gap-1 rounded-full border border-white/10 bg-black/60 p-1">
                   <button type="button" onClick={() => { onSelectMapView?.("real"); setStyle("dark-v11"); setMapMenuOpen(false); }} className={`rounded-full px-3 py-1.5 text-[9px] font-extrabold tracking-[0.08em] ${mapView === "real" ? "bg-primary text-black" : "text-white/60"}`}>MAP</button>
                   <button type="button" onClick={() => { setStyle("satellite-streets-v12"); setMapMenuOpen(false); }} className={`rounded-full px-3 py-1.5 text-[9px] font-extrabold tracking-[0.08em] ${style === "satellite-streets-v12" ? "bg-primary text-black" : "text-white/60"}`}>AERIAL</button>
+                  {onSelectMapView && (
+                    <button type="button" onClick={() => { onSelectMapView("4d"); setMapMenuOpen(false); }} className={`rounded-full px-3 py-1.5 text-[9px] font-extrabold tracking-[0.08em] ${mapView === "4d" ? "bg-accent text-black" : "text-white/60"}`}>3D</button>
+                  )}
                 </div>
                 <MapQualityMenu quality={quality} onChange={changeQuality} />
-                {(rendererMode !== "fallback" || Math.abs(zoomOffset) > 0.03 || manualCenter) && (
-                  <button type="button" aria-label="Return to live driver follow" onClick={() => { resetView(); setMapMenuOpen(false); }} className="flex h-10 w-10 items-center justify-center rounded-full border border-primary/40 bg-black/80 text-primary shadow-lg backdrop-blur active:scale-95"><Crosshair className="h-4 w-4" /></button>
-                )}
               </div>
-            )}
-            {onActivateCinematic && (
-              <button type="button" aria-label="Activate cinematic mode" aria-pressed={cinematic} title="Enter cinematic mode" onClick={onActivateCinematic} className={`flex h-10 w-10 items-center justify-center rounded-full border shadow-lg backdrop-blur active:scale-95 ${cinematic ? "border-accent/60 bg-accent/15 text-accent" : "border-white/15 bg-black/80 text-white/80"}`}>
-                <Clapperboard className="h-4 w-4" />
-              </button>
             )}
             {onAskLokin && (
               <button type="button" onClick={onAskLokin} aria-label="Ask LOKIN" title="Ask LOKIN" className="flex h-10 w-10 items-center justify-center rounded-full border border-accent/60 bg-black/80 text-accent shadow-lg backdrop-blur active:scale-95">
                 <Sparkles className="h-4 w-4" />
               </button>
-            )}
-            {onSelectMapView && (
-              <div className="flex shrink-0 rounded-full border border-lokin-neon/30 bg-black/78 p-0.5 shadow-lg backdrop-blur">
-                <button type="button" onClick={() => onSelectMapView("4d")} className={`min-w-[38px] rounded-full px-2 py-2 text-[8px] font-extrabold tracking-[0.04em] ${mapView === "4d" ? "bg-accent text-black" : "text-white/55"}`}>3D</button>
-              </div>
             )}
           </div>
         )}

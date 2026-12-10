@@ -393,6 +393,43 @@ async function reverseGeocode(coord: { longitude: number; latitude: number }, ac
   } : null;
 }
 
+// Lane guidance for one step (Kendall 2026-12-09). Mapbox already sends
+// lane data on full routes; the normalizer used to strip it, so the app
+// could never show which lane to be in. Two real sources, in order:
+//   1. Banner lane components — tied directly to this maneuver. Each
+//      lane component describes ONE lane in road order; `active` marks
+//      the lane(s) the maneuver should use.
+//   2. The lanes of the step's last intersection (the maneuver point):
+//      `valid` marks the lane(s) that legally serve the maneuver.
+// Returns [] when Mapbox sent no lane data — the client renders no lane
+// strip in that case. Lanes are never synthesized.
+function normalizeLanes(step: any) {
+  const banners = Array.isArray(step?.bannerInstructions) ? step.bannerInstructions : [];
+  for (const b of banners) {
+    const comps = [
+      ...(Array.isArray(b?.primary?.components) ? b.primary.components : []),
+      ...(Array.isArray(b?.secondary?.components) ? b.secondary.components : []),
+    ];
+    const laneComps = comps.filter((c: any) => c?.type === "lane");
+    if (laneComps.length) {
+      return laneComps.map((c: any) => ({
+        indications: Array.isArray(c?.directions) ? c.directions.map((d: any) => String(d)) : [],
+        valid: c?.active === true,
+        valid_indication: null,
+      }));
+    }
+  }
+  const intersections = Array.isArray(step?.intersections) ? step.intersections : [];
+  const atManeuver = intersections[intersections.length - 1];
+  const lanes = Array.isArray(atManeuver?.lanes) ? atManeuver.lanes : [];
+  if (!lanes.length) return [];
+  return lanes.map((l: any) => ({
+    indications: Array.isArray(l?.indications) ? l.indications.map((d: any) => String(d)) : [],
+    valid: l?.valid === true,
+    valid_indication: typeof l?.valid_indication === "string" ? l.valid_indication : null,
+  }));
+}
+
 function normalizeStep(step: any, legIndex: number, stepIndex: number) {
   const maneuver = step?.maneuver || {};
   const voice = Array.isArray(step?.voiceInstructions) ? step.voiceInstructions : [];
@@ -425,6 +462,9 @@ function normalizeStep(step: any, legIndex: number, stepIndex: number) {
       secondary_text: b?.secondary?.text || "",
       sub_text: b?.sub?.text || "",
     })),
+    // Real Mapbox lane data for this step's maneuver (see normalizeLanes);
+    // empty array when the provider sent none.
+    lanes: normalizeLanes(step),
   };
 }
 

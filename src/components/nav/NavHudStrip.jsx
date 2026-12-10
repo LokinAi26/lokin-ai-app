@@ -1,19 +1,12 @@
 import { useState } from "react";
-import { ArrowUp, ArrowUpLeft, ArrowUpRight, ChevronDown, ChevronUp, CornerUpLeft, CornerUpRight, MapPin, RefreshCw, RotateCw } from "lucide-react";
+import { ChevronDown, ChevronUp, MapPin } from "lucide-react";
 import { formatDistance, formatDuration } from "@/lib/navigationGeometry";
+import { maneuverIcon } from "@/lib/maneuverIcons";
 
-// Mapbox maneuver type/modifier → the one arrow that reads at a glance.
-function maneuverArrow(type, modifier) {
-  const t = String(type || "");
-  const m = String(modifier || "");
-  if (m.includes("uturn")) return RefreshCw;
-  if (t.includes("roundabout") || t === "rotary") return RotateCw;
-  if (m.includes("slight left")) return ArrowUpLeft;
-  if (m.includes("slight right")) return ArrowUpRight;
-  if (m.includes("left")) return CornerUpLeft;
-  if (m.includes("right")) return CornerUpRight;
-  return ArrowUp;
-}
+// Mapbox maneuver type/modifier → icon, via the ONE shared mapping in
+// lib/maneuverIcons (Kendall 2026-12-09) — this strip previously carried
+// its own smaller mapping that disagreed with the locked banner and drew
+// a refresh glyph for U-turns.
 
 function streetFor(m) {
   return String(m?.road_name || m?.maneuver?.instruction || "").trim() || "Continue on route";
@@ -41,7 +34,7 @@ export default function NavHudStrip({
 }) {
   const [open, setOpen] = useState(false);
   const arrived = Boolean(arrivedLabel);
-  const Arrow = arrived ? MapPin : maneuverArrow(maneuver?.maneuver?.type, maneuver?.maneuver?.modifier);
+  const Arrow = arrived ? MapPin : maneuverIcon(maneuver?.maneuver?.type, maneuver?.maneuver?.modifier);
   const clock = arrivalClockTime(remainingDurationS, etaUpdatedAt);
   const distanceText = Number.isFinite(Number(remainingDistanceM)) ? formatDistance(remainingDistanceM) : "";
   const upcoming = maneuvers.filter((m) => m?.maneuver && Number(m.along_route_m || 0) - drivenAlongM > -5);
@@ -55,7 +48,7 @@ export default function NavHudStrip({
             <div className="px-1 py-2 text-[11px] text-white/45">No upcoming maneuvers on this route.</div>
           ) : (
             upcoming.map((m, i) => {
-              const RowIcon = maneuverArrow(m.maneuver?.type, m.maneuver?.modifier);
+              const RowIcon = maneuverIcon(m.maneuver?.type, m.maneuver?.modifier);
               const untilM = Math.max(0, Number(m.along_route_m || 0) - drivenAlongM);
               return (
                 <div key={`${m.leg_index ?? ""}-${m.step_index ?? i}`} className="flex items-center gap-2.5 rounded-xl px-1.5 py-1.5">
