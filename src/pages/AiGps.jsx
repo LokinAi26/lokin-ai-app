@@ -490,6 +490,10 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
   // 2026-12-09): swipe down on the banner opens it, swipe up / tap closes.
   const [maneuverListOpen, setManeuverListOpen] = useState(false);
   const bannerTouchY = useRef(null);
+  // Timestamp of the last recognized banner swipe. Touch WebViews fire a
+  // synthetic click right after touchend; onClick checks this ref so the
+  // click that trails a swipe does not immediately undo the swipe.
+  const bannerSwipeAt = useRef(0);
   // Hands-free voice entry ("Hey LOKIN, start item locator"): the locked nav
   // surface consumes the open event so the camera homing overlay mounts ON TOP
   // of live navigation instead of navigating away mid-drive.
@@ -611,7 +615,10 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
             role="button"
             aria-expanded={maneuverListOpen}
             aria-label="Toggle the full directions list"
-            onClick={() => setManeuverListOpen((v) => !v)}
+            onClick={() => {
+              if (Date.now() - bannerSwipeAt.current < 350) return;
+              setManeuverListOpen((v) => !v);
+            }}
             onTouchStart={(e) => { bannerTouchY.current = e.touches?.[0]?.clientY ?? null; }}
             onTouchEnd={(e) => {
               const startY = bannerTouchY.current;
@@ -619,8 +626,8 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
               const endY = e.changedTouches?.[0]?.clientY;
               if (startY == null || endY == null) return;
               const dy = endY - startY;
-              if (dy > 24) setManeuverListOpen(true);
-              else if (dy < -24) setManeuverListOpen(false);
+              if (dy > 24) { bannerSwipeAt.current = Date.now(); setManeuverListOpen(true); }
+              else if (dy < -24) { bannerSwipeAt.current = Date.now(); setManeuverListOpen(false); }
             }}
           >
             <div className="flex shrink-0 flex-col items-center gap-1">

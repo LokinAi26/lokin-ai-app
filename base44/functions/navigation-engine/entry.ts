@@ -399,8 +399,9 @@ async function reverseGeocode(coord: { longitude: number; latitude: number }, ac
 //   1. Banner lane components — tied directly to this maneuver. Each
 //      lane component describes ONE lane in road order; `active` marks
 //      the lane(s) the maneuver should use.
-//   2. The lanes of the step's last intersection (the maneuver point):
-//      `valid` marks the lane(s) that legally serve the maneuver.
+//   2. The lanes of the step's first intersection — the maneuver point
+//      itself (the step's last intersection already belongs to the NEXT
+//      maneuver): `valid` marks the lane(s) that legally serve it.
 // Returns [] when Mapbox sent no lane data — the client renders no lane
 // strip in that case. Lanes are never synthesized.
 function normalizeLanes(step: any) {
@@ -420,7 +421,7 @@ function normalizeLanes(step: any) {
     }
   }
   const intersections = Array.isArray(step?.intersections) ? step.intersections : [];
-  const atManeuver = intersections[intersections.length - 1];
+  const atManeuver = intersections[0];
   const lanes = Array.isArray(atManeuver?.lanes) ? atManeuver.lanes : [];
   if (!lanes.length) return [];
   return lanes.map((l: any) => ({
