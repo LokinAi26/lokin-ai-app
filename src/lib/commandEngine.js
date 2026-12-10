@@ -19,7 +19,7 @@ export const COMMAND_GROUPS = [
       { id: "home", title: "Home", subtitle: "Dashboard & today's goal", icon: Home, keywords: ["start", "dashboard", "main"], run: (n) => n("/") },
       { id: "route", title: "Route Optimizer", subtitle: "Rank & sequence offers", icon: RouteIcon, keywords: ["optimize", "stops", "plan"], run: (n) => n("/route") },
       { id: "drive", title: "Driving Mode", subtitle: "Live route HUD", icon: Navigation, keywords: ["drive", "hud", "nav"], run: (n) => n("/drive") },
-      { id: "ai-gps", title: "4D AI GPS", subtitle: "Spatial route scrubber", icon: Satellite, keywords: ["gps", "3d", "4d", "map"], run: (n) => n("/ai-gps") },
+      { id: "ai-gps", title: "3D AI GPS", subtitle: "Spatial route scrubber", icon: Satellite, keywords: ["gps", "3d", "4d", "map"], run: (n) => n("/ai-gps") },
       { id: "earnings", title: "Earnings", subtitle: "Pace, profit & insights", icon: BarChart3, keywords: ["money", "income", "pay"], run: (n) => n("/earnings") },
       { id: "more", title: "More", subtitle: "All tools & settings", icon: Menu, keywords: ["menu", "tools", "all"], run: (n) => n("/more") },
     ],

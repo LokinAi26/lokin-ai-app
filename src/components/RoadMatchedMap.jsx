@@ -677,7 +677,7 @@ export default function RoadMatchedMap({ routeGeometry, deliveryStops = [], snap
             )}
             {onSelectMapView && (
               <div className="flex shrink-0 rounded-full border border-lokin-neon/30 bg-black/78 p-0.5 shadow-lg backdrop-blur">
-                <button type="button" onClick={() => onSelectMapView("4d")} className={`min-w-[38px] rounded-full px-2 py-2 text-[8px] font-extrabold tracking-[0.04em] ${mapView === "4d" ? "bg-accent text-black" : "text-white/55"}`}>4D</button>
+                <button type="button" onClick={() => onSelectMapView("4d")} className={`min-w-[38px] rounded-full px-2 py-2 text-[8px] font-extrabold tracking-[0.04em] ${mapView === "4d" ? "bg-accent text-black" : "text-white/55"}`}>3D</button>
               </div>
             )}
           </div>
@@ -707,7 +707,7 @@ export default function RoadMatchedMap({ routeGeometry, deliveryStops = [], snap
         {rendererMode === "fallback" && !image && (loading || error) && (
           <div className="absolute inset-0 flex items-center justify-center bg-[#111820]/85 px-6 text-center backdrop-blur-sm">
             {loading ? (
-              <div className="flex items-center gap-2 text-sm font-semibold text-accent"><Layers3 className="h-4 w-4 animate-pulse" /> {perspective ? "Loading real 4D Mapbox view…" : "Loading real Mapbox streets…"}</div>
+              <div className="flex items-center gap-2 text-sm font-semibold text-accent"><Layers3 className="h-4 w-4 animate-pulse" /> {perspective ? "Loading real 3D Mapbox view…" : "Loading real Mapbox streets…"}</div>
             ) : (
               <div className="text-sm text-red-300">{error}</div>
             )}

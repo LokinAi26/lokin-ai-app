@@ -48,7 +48,7 @@ export default function AiGps() {
   const [mapView, setMapView] = useState(() => params.get("view") === "4d" ? "4d" : "real");
   // Cinematic action mode (locked art direction 2026-09-25): dusk grade,
   // terrain, orbit camera, FPS meter. Separate from the 4D perspective view.
-  const [cinematic, setCinematic] = useState(false);
+  const [cinematic, setCinematic] = useState(() => params.get("view") === "4d");
   const [destinationInput, setDestinationInput] = useState(explicitDestination);
   const [probingProvider, setProbingProvider] = useState(false);
 
@@ -229,7 +229,7 @@ export default function AiGps() {
         <div className="flex items-center gap-2">
           <Radar className="h-5 w-5 text-accent" />
           <div>
-            <h1 className="lokin-wordmark text-xl font-bold font-heading leading-none tracking-[0.04em]">4D AI GPS</h1>
+            <h1 className="lokin-wordmark text-xl font-bold font-heading leading-none tracking-[0.04em]">3D AI GPS</h1>
             <div className="lokin-kicker lokin-kicker-lime mt-1">PRODUCTION ROAD ENGINE</div>
           </div>
         </div>
@@ -370,8 +370,8 @@ export default function AiGps() {
       {nav.route ? (
         <div ref={mapSectionRef} id="lokin-gps-map" className="space-y-2 scroll-mt-4">
           <div className="mx-auto flex w-fit gap-1 rounded-full border border-lokin-neon/30 bg-black/85 p-1">
-            <button type="button" onClick={() => setMapView("real")} className={`rounded-full px-4 py-2 text-[10px] font-extrabold tracking-[0.12em] ${mapView === "real" ? "bg-primary text-black" : "text-white/55"}`}>REAL MAP</button>
-            <button type="button" onClick={() => { setMapView("4d"); setCinematic(false); }} className={`rounded-full px-4 py-2 text-[10px] font-extrabold tracking-[0.12em] ${mapView === "4d" ? "bg-accent text-black" : "text-white/55"}`}>REAL 4D</button>
+            <button type="button" onClick={() => { setMapView("real"); setCinematic(false); }} className={`rounded-full px-4 py-2 text-[10px] font-extrabold tracking-[0.12em] ${mapView === "real" ? "bg-primary text-black" : "text-white/55"}`}>REAL MAP</button>
+            <button type="button" onClick={() => { setMapView("4d"); setCinematic(true); }} className={`rounded-full px-4 py-2 text-[10px] font-extrabold tracking-[0.12em] ${mapView === "4d" ? "bg-accent text-black" : "text-white/55"}`}>REAL 3D</button>
           </div>
           {deliveryStops.length > 1 && (
             <div className="text-center text-[9px] font-extrabold tracking-[0.14em] text-primary/80">
@@ -553,7 +553,7 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
           cinematic={cinematic}
           onCinematicChange={setCinematic}
           onExit={onExit}
-          onSelectMapView={(v) => { setMapView(v); setCinematic(false); }}
+          onSelectMapView={(v) => { setMapView(v); setCinematic(v === "4d"); }}
           onAskLokin={() => dispatchLokinCommand(LOKIN_COMMANDS.ASK, { phrase: "what should I do next" }, "gps-view")}
           maneuvers={nav.route?.maneuvers || []}
           remainingDistanceM={nav.remainingDistanceM}
