@@ -60,10 +60,38 @@ export default async function(req) {
     const keyId = secrets.get('APPLE_KEY_ID');
     const privateKeyRaw = secrets.get('APPLE_PRIVATE_KEY');
 
-    // 1. Presence
-    if (!issuerId) return Response.json({ ok: false, component: 'APPLE_ISSUER_ID', message: 'Secret is missing or empty.' });
-    if (!keyId) return Response.json({ ok: false, component: 'APPLE_KEY_ID', message: 'Secret is missing or empty.' });
-    if (!privateKeyRaw) return Response.json({ ok: false, component: 'APPLE_PRIVATE_KEY', message: 'Secret is missing or empty.' });
+    // 1. Presence + shape report. Shapes only — never the secret values, so the
+    // driver can see at a glance which of the three fields holds the wrong thing.
+    const shape = (v) => {
+      const s = (v || '').trim();
+      if (!s) return 'EMPTY';
+      if (s.includes('BEGIN PRIVATE KEY')) return 'PEM_PRIVATE_KEY';
+      if (/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s)) return 'UUID';
+      if (/^[A-Z0-9]{10}$/.test(s)) return 'TEN_CHAR_ID';
+      return `OTHER_LENGTH_${s.length}`;
+    };
+    const shapes = {
+      APPLE_ISSUER_ID: shape(issuerId),
+      APPLE_KEY_ID: shape(keyId),
+      APPLE_PRIVATE_KEY: shape(privateKeyRaw)
+    };
+    const wrong = [];
+    if (shapes.APPLE_ISSUER_ID !== 'UUID') wrong.push('APPLE_ISSUER_ID must be a UUID');
+    if (shapes.APPLE_KEY_ID !== 'TEN_CHAR_ID') wrong.push('APPLE_KEY_ID must be a 10-character Key ID');
+    if (shapes.APPLE_PRIVATE_KEY !== 'PEM_PRIVATE_KEY') wrong.push('APPLE_PRIVATE_KEY must be the .p8 file contents');
+    if (wrong.length) {
+      return Response.json({
+        ok: false,
+        component: 'SECRET_SHAPE',
+        message: 'The three Apple secrets are not filled correctly: ' + wrong.join('; ') + '.',
+        shapes,
+        expected: {
+          APPLE_ISSUER_ID: 'UUID, e.g. 57246542-96fe-1a63-e053-0824d011072a',
+          APPLE_KEY_ID: '10 characters, e.g. ABCDE12345',
+          APPLE_PRIVATE_KEY: '-----BEGIN PRIVATE KEY----- ... -----END PRIVATE KEY-----'
+        }
+      });
+    }
 
     // 2. PEM normalization (diagnostics reveal length/charset without the value)
     let pemBody;
