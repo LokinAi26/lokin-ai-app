@@ -148,7 +148,26 @@ export default async function(req) {
     if (!reason) reason = `HTTP ${ascStatus}`;
 
     if (ascStatus === 401) {
-      return Response.json({ ok: false, component: 'APPLE_PRIVATE_KEY', message: 'App Store Connect rejected the signed JWT (401). Issuer/Key/secret mismatch or key revoked: ' + reason });
+      // Structural diagnostics only (never the secret values). App Store Connect
+      // requires a Team API Key from Users and Access > Integrations, whose
+      // Issuer ID is a UUID. A Sign in with Apple key or a Team ID in the
+      // issuer slot always produces this exact 401.
+      const issuerIsUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(issuerId.trim());
+      const issuerLooksLikeTeamId = /^[A-Z0-9]{10}$/.test(issuerId.trim());
+      const keyIdLooksLikeTeamId = /^[A-Z0-9]{10}$/.test(keyId.trim());
+      return Response.json({
+        ok: false,
+        component: 'APPLE_PRIVATE_KEY',
+        message: 'App Store Connect rejected the signed JWT (401). Issuer/Key/secret mismatch or key revoked: ' + reason,
+        diagnostics: {
+          issuerIsUuid,
+          issuerLooksLikeTeamId,
+          keyIdLooksLikeTeamId,
+          hint: !issuerIsUuid
+            ? 'APPLE_ISSUER_ID must be the UUID shown under App Store Connect > Users and Access > Integrations > App Store Connect API. A 10-character Team ID or a Sign in with Apple Service ID cannot work here.'
+            : 'The issuer looks correct, so APPLE_KEY_ID / APPLE_PRIVATE_KEY are not a matching App Store Connect Team API key, or that key was revoked. Generate a new key under Users and Access > Integrations > App Store Connect API and paste all three values together.'
+        }
+      });
     }
     if (ascStatus === 403) {
       return Response.json({ ok: false, component: 'PERMISSIONS', message: 'Authenticated but the API key lacks App Manager / Admin scope (403): ' + reason });
