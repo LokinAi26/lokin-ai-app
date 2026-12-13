@@ -563,7 +563,7 @@ export default function LokinAI() {
               <section className="consent-card" aria-label="AI processing consent">
                 <div className="consent-title">Allow AI processing?</div>
                 <div className="consent-copy">
-                  LOKIN will securely send your request and limited context needed to answer it to the app&apos;s configured AI service. Non-AI navigation controls remain available if you decline.
+                  LOKIN will securely send your request and the limited context needed to answer it to OpenAI, LOKIN&apos;s AI provider. You can keep using non-AI navigation and app controls without allowing this, and you can change your choice any time in Settings.
                 </div>
                 <div className="consent-actions">
                   <button type="button" className="subtle-button" onClick={declineAiProcessing}>Not Now</button>

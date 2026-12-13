@@ -11,6 +11,7 @@ import CommerceCredentials from "@/components/CommerceCredentials";
 import InventoryMonitor from "@/components/InventoryMonitor";
 import StockAlertSetup from "@/components/StockAlertSetup";
 import OpenAICreditUsageGuardian from "@/components/OpenAICreditUsageGuardian";
+import { getAiConsent, setAiConsent } from "@/lib/aiConsent";
 
 export default function Settings() {
   const [prefs, setPrefs] = useState(null);
@@ -19,6 +20,14 @@ export default function Settings() {
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const [deleting, setDeleting] = useState(false);
+
+  const [aiProcessingOn, setAiProcessingOn] = useState(() => getAiConsent() === "granted");
+
+  function toggleAiProcessing() {
+    const next = !aiProcessingOn;
+    setAiConsent(next ? "granted" : "denied");
+    setAiProcessingOn(next);
+  }
 
   async function deleteAccount() {
     setDeleting(true);
@@ -177,6 +186,24 @@ export default function Settings() {
       <button onClick={save} className="w-full rounded-2xl bg-primary text-primary-foreground font-bold py-3.5 glow-primary flex items-center justify-center gap-2 select-none">
         {saved ? <><Check className="h-4 w-4" /> Saved</> : <><Save className="h-4 w-4" /> Save settings</>}
       </button>
+
+      <Section title="AI Processing">
+        <p className="text-xs leading-relaxed text-white/60">
+          When allowed, your Ask LOKIN and voice requests are sent to OpenAI to generate answers. When off, no request leaves the app for AI processing.
+        </p>
+        <button
+          type="button"
+          onClick={toggleAiProcessing}
+          className={`w-full rounded-2xl border px-4 py-3 text-left transition-colors ${aiProcessingOn ? "border-primary/35 bg-primary/[0.07]" : "border-white/10 bg-white/[0.03]"}`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div className="text-sm font-bold text-white">AI Processing</div>
+            <span className={`rounded-full border px-2.5 py-1 text-[10px] font-black ${aiProcessingOn ? "border-primary/35 bg-primary/10 text-primary" : "border-white/10 text-white/40"}`}>
+              {aiProcessingOn ? "ON" : "OFF"}
+            </span>
+          </div>
+        </button>
+      </Section>
 
       <OpenAICreditUsageGuardian />
 

@@ -966,7 +966,7 @@ const VOICE_CSS = `
                         <section className="consent-card" aria-label="AI processing consent">
                           <div className="consent-title">Allow AI processing?</div>
                           <div className="consent-copy">
-                            LOKIN will securely send your spoken request and limited context needed to answer it to the app&apos;s configured AI service. You can keep using non-AI voice controls without allowing this.
+                            LOKIN will securely send your request and the limited context needed to answer it to OpenAI, LOKIN&apos;s AI provider. You can keep using non-AI navigation and app controls without allowing this, and you can change your choice any time in Settings.
                           </div>
                           <div className="consent-actions">
                             <button type="button" className="subtle-button" onClick={declineAiProcessing}>Not Now</button>
@@ -1055,7 +1055,7 @@ const VOICE_CSS = `
                     <div className="mt-3 rounded-xl border border-primary/30 bg-primary/[0.06] p-3">
                       <div className="text-xs font-semibold text-white/90">Allow AI processing?</div>
                       <div className="mt-1 text-[11px] leading-relaxed text-white/55">
-                        LOKIN will securely send your spoken request and limited context needed to answer it to the app&apos;s configured AI service. You can keep using non-AI voice controls without allowing this.
+                        LOKIN will securely send your request and the limited context needed to answer it to OpenAI, LOKIN&apos;s AI provider. You can keep using non-AI navigation and app controls without allowing this, and you can change your choice any time in Settings.
                       </div>
                       <div className="mt-3 grid grid-cols-2 gap-2">
                         <button
