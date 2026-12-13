@@ -8,6 +8,7 @@ import { LogIn, Mail, Lock, Loader2, ChevronLeft } from "lucide-react";
 import { useNavigate } from "react-router-dom";
 import AuthLayout from "@/components/AuthLayout";
 import GoogleIcon from "@/components/GoogleIcon";
+import AppleSignInButton from "@/components/AppleSignInButton";
 import { safeReturnTo } from "@/lib/authReturnTo";
 
 export default function Login() {
@@ -32,6 +33,10 @@ export default function Login() {
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleApple = () => {
+    base44.auth.loginWithProvider("apple", returnTo);
   };
 
   const handleGoogle = () => {
@@ -63,6 +68,7 @@ export default function Login() {
         <ChevronLeft className="h-4 w-4" /> Back
       </button>
 
+      <AppleSignInButton onClick={handleApple} />
       <Button
         variant="outline"
         className="w-full h-12 text-sm font-medium mb-6"

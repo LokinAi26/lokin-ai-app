@@ -8,6 +8,7 @@ import { UserPlus, Mail, Lock, Loader2 } from "lucide-react";
 import { InputOTP, InputOTPGroup, InputOTPSlot } from "@/components/ui/input-otp";
 import AuthLayout from "@/components/AuthLayout";
 import GoogleIcon from "@/components/GoogleIcon";
+import AppleSignInButton from "@/components/AppleSignInButton";
 import { toast } from "@/components/ui/use-toast";
 import { safeReturnTo } from "@/lib/authReturnTo";
 
@@ -65,6 +66,10 @@ export default function Register() {
     } catch (err) {
       setError(err.message || "Failed to resend code");
     }
+  };
+
+  const handleApple = () => {
+    base44.auth.loginWithProvider("apple", safeReturnTo());
   };
 
   const handleGoogle = () => {
@@ -142,6 +147,7 @@ export default function Register() {
         </>
       }
     >
+      <AppleSignInButton onClick={handleApple} />
       <Button
         variant="outline"
         className="w-full h-12 text-sm font-medium mb-6"
