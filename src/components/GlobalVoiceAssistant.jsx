@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Mic, Radio, Volume2, Pause, Play, Power, Lock } from "lucide-react";
+import { Mic, Radio, Volume2, Pause, Play, Power, Lock, ChevronLeft } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { base44 } from "@/api/base44Client";
 import { useDriverPrefs } from "@/context/DriverPrefsContext";
@@ -755,6 +755,21 @@ const VOICE_CSS = `
   width: 100%; height: auto; aspect-ratio: 1170 / 242;
   display: block; object-fit: contain;
 }
+.lokinvoice-reskin .reference-header .header-back-button {
+  position: absolute; z-index: 2;
+  left: max(8px, env(safe-area-inset-left)); top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 6px 10px 6px 4px; border: 0; border-radius: 999px;
+  background: rgba(0,0,0,.5); cursor: pointer;
+  text-shadow: 0 1px 3px #000;
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+.lokinvoice-reskin .reference-header .header-back-button:hover,
+.lokinvoice-reskin .reference-header .header-back-button:focus-visible {
+  background: rgba(0,0,0,.72); outline: 2px solid #b9ff82; outline-offset: 2px;
+}
+.lokinvoice-reskin .reference-header .header-back-button:active { transform: translateY(-50%) scale(.97); }
 .lokinvoice-reskin .reference-header .header-full-ai-hitbox {
   position: absolute; z-index: 2; left: 72.1%; top: 35.8%;
   width: 25.8%; height: 42.5%; border: 0; border-radius: 999px;
@@ -981,6 +996,15 @@ const VOICE_CSS = `
                   <div className="app-shell">
                     <header className="app-header reference-header">
                       <img src={HEADER_URL} alt="LOKIN Voice — Unlock Your Potential" draggable="false" />
+                      <button
+                        type="button"
+                        className="header-back-button"
+                        aria-label="Close LOKIN Voice"
+                        onClick={() => setOpen(false)}
+                      >
+                        <ChevronLeft className="h-5 w-5 text-primary" />
+                        <span className="text-sm font-medium text-white/80">Back</span>
+                      </button>
                       <button
                         className="header-full-ai-hitbox"
                         type="button"

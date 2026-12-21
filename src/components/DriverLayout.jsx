@@ -24,6 +24,10 @@ const NESTED_PATHS = [
   "/drive", "/brand", "/oasis", "/support", "/gigs", "/receipts", "/pricing", "/on-the-road", "/shop-deliver", "/driver-dispatch", "/vision-bridge",
   "/stash", "/stash/cart", "/green-delivery", "/insurance", "/onboarding",
   "/shift-report",
+  "/hotspots", "/tax", "/vehicle-care", "/safety", "/break-time", "/awareness",
+  "/connectivity", "/connect", "/opportunities", "/showcase", "/funding-command",
+  "/l3", "/vision-hud", "/5g", "/certified", "/merchant-hub", "/compliance-handoff",
+  "/printful-connect", "/insurance-admin",
 ];
 
 const TAB_ROOTS = {
