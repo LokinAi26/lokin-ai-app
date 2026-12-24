@@ -49,11 +49,11 @@ export async function askBrain({ bot = "asklokin", engine, message, context } = 
 
 // Two-Brain — the builder/checker loop (base44/functions/two-brain).
 // Brain 1 (GPT) drafts; Brain 2 (opposite model) adversarially checks;
-// one revision max. Modes: "deep" | "plan" | "idea" | "gps".
+// one revision max. Modes: "deep" | "plan" | "idea" | "gps" | "voice".
 // Consent-gated via guardedInvoke ("two-brain" is in the gated set).
 // The loop runs several sequential model calls server-side, so the client
 // timeout is raised above guardedInvoke's 30s default.
-export const TWO_BRAIN_MODES = ["deep", "plan", "idea", "gps"];
+export const TWO_BRAIN_MODES = ["deep", "plan", "idea", "gps", "voice"];
 
 export async function askTwoBrain({ mode = "deep", message, context, timeoutMs = 180000 } = {}) {
   const text = String(message || "").trim();

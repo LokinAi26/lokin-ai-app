@@ -8,7 +8,7 @@ import { useEarnings } from "@/context/EarningsContext";
 import VoiceClockHands from "@/components/VoiceClockHands";
 import { consumeExternalCommandFromLocation } from "@/lib/lokinCommandBus";
 import { validateExternalCommand } from "@/lib/lokinCommandPolicy";
-import { askBrain } from "@/lib/lokinBrain";
+import { askBrain, askTwoBrain } from "@/lib/lokinBrain";
 import { createOrQueue } from "@/lib/offlineQueue";
 import { getCachedUserId, writeWorkStatus } from "@/lib/driverPrefsCache";
 import { observeLockIn } from "@/architecture/seams/index";
@@ -403,7 +403,25 @@ export default function GlobalVoiceAssistant({ open: controlledOpen, onOpenChang
         },
       });
       const data = res.data;
-      const replyText = data.reply || "I didn't catch that.";
+      let replyText = data.reply || "I didn't catch that.";
+      // Voice Brain (two-brain mode "voice"): only a reply too long for
+      // the ear — over 60 spoken words, the defect class the voice Checker
+      // exists for — gets a shaping pass before it is spoken. Short
+      // replies, the driving-critical ones, are spoken immediately and
+      // untouched. Any failure (or a slow pass) falls back to the
+      // original reply verbatim; this can never block or break speech.
+      if (replyText.split(/\s+/).filter(Boolean).length > 60) {
+        try {
+          const shaped = await askTwoBrain({
+            mode: "voice",
+            message: `Rewrite this reply so it can be spoken aloud to a driving driver, keeping every fact and number exactly: ${replyText}`,
+            context: { todayEarnings, dailyGoal: p.daily_goal || 150 },
+            timeoutMs: 20000,
+          });
+          const shapedText = String(shaped.data?.answer || "").trim();
+          if (shapedText) replyText = shapedText;
+        } catch { /* speak the original reply */ }
+      }
       setReply(replyText);
       speak(replyText);
       // Conversation memory: last 10 exchanges for context continuity.

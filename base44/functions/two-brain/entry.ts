@@ -23,6 +23,9 @@
 //   gps   — GPS brain: route/stop intelligence. Checker enforces safety +
 //           feasibility: one instruction at a time, no invented ETAs or
 //           distances — only numbers present in context.
+//   voice — Voice brain: spoken-response drafting for LOKIN Voice / Thor.
+//           Checker enforces speakability + safety: ear-length discipline,
+//           no screen-dependent references, clarity at driving speed.
 //
 // Guardrails mirror external-ai-gateway: signed-in users only, the same
 // OpenAIGuardianConfig budget preflight (block → 429), provider keys read
@@ -33,7 +36,8 @@
 //
 // Request body (JSON):
 //   input / question  (required) the driver's question or task
-//   mode              optional "deep" | "plan" | "idea" | "gps" (default "deep")
+//   mode              optional "deep" | "plan" | "idea" | "gps" | "voice"
+//                     (default "deep")
 //   context           optional flat scalar map (driver/session context)
 //
 // Response: { answer, mode, builder_engine, checker_engine,
@@ -49,7 +53,7 @@ import { paidAiFallbackAllowed } from '../../shared/nvidiaInference.js';
 const PERPLEXITY_URL = 'https://api.perplexity.ai/v1/agent';
 const CALL_TIMEOUT_MS = 45000;
 const MAX_CALLS = 4;
-const MODES = ['deep', 'plan', 'idea', 'gps'];
+const MODES = ['deep', 'plan', 'idea', 'gps', 'voice'];
 
 // Gateway fusion engine models (external-ai-gateway DECK_ENGINE_MODELS +
 // OPENAI_MODEL secret) — mirrored, not reinvented.
@@ -207,6 +211,15 @@ function builderSystem(mode) {
       JARVIS_SAFETY,
     ].join(' ');
   }
+  if (mode === 'voice') {
+    return [head,
+      'Task: draft a SPOKEN reply for LOKIN Voice. It will be read aloud by text-to-speech to a driver who may be driving — it is heard, never read.',
+      'Speakable only: short sentences, plain words, no markdown, no lists, no URLs, no symbols that cannot be pronounced. One idea per sentence. Keep it under 60 spoken words unless the driver asked for detail.',
+      'Never reference the screen: no "tap", "click", "see below", "the button", or visual-only content. If the answer needs the screen, say what to do in words ("open Earnings when you are parked").',
+      NO_FABRICATION,
+      JARVIS_SAFETY,
+    ].join(' ');
+  }
   // deep
   return [head,
     'Task: answer the driver\'s question directly and completely, with fact discipline. Factual claims must come from the supplied context or the supplied web sources — if a fact is in neither, say what is unknown instead of guessing.',
@@ -235,6 +248,12 @@ function checkerSystem(mode) {
   if (mode === 'gps') {
     return ['You are BRAIN 2, the Checker inside LOKIN AI, guarding a DRIVING driver. You did NOT write the draft below — your job is safety and feasibility.',
       'Rules: one instruction at a time (a draft stacking multiple maneuvers or decisions is a defect); nothing that distracts or requires reading; every ETA, distance, street, and stop fact must appear in the supplied context — any invented number is a defect and returns "revise"; if the context lacks the data the draft needed, the draft must have said so — if it guessed instead, flag it.',
+      tail,
+    ].join(' ');
+  }
+  if (mode === 'voice') {
+    return ['You are BRAIN 2, the Checker inside LOKIN AI. The draft below will be SPOKEN ALOUD to a driver who may be driving. You did NOT write it — your job is speakability and safety.',
+      'Rules: it must be understandable at driving speed on first hearing; short sentences; no screen-dependent references ("tap", "click", "see below", "the button", links, visual-only content) — any one of those is a defect; no markdown or unpronounceable symbols; length discipline — a reply over ~60 spoken words without the driver asking for detail is a defect; any number not present in the supplied context is fabricated and a defect.',
       tail,
     ].join(' ');
   }
