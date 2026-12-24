@@ -242,7 +242,7 @@ export default function AiGps() {
       });
       const d = res.data || {};
       if (d.error) throw new Error(d.error);
-      setGpsBrain({ text: d.answer || "The GPS Brain came back empty on that one.", score: d.checker?.score ?? null });
+      setGpsBrain({ text: d.answer || "The GPS Brain came back empty on that one.", checked: !!d.checker, score: d.checker?.score ?? null });
     } catch (e) {
       if (e?.code === "LOKIN_AI_CONSENT_REQUIRED") {
         setGpsBrain({ error: "AI processing permission is off. Turn it on in Ask LOKIN to use the GPS Brain check." });
@@ -516,9 +516,11 @@ export default function AiGps() {
           {gpsBrain?.text && (
             <div className="mt-3 border-t border-white/10 pt-3">
               <p className="text-sm leading-relaxed text-white/85">{gpsBrain.text}</p>
-              <div className="mt-2 text-[10px] tracking-[0.14em] text-white/40">
-                CHECKED BY BRAIN 2{gpsBrain.score != null ? ` · ${Math.round(gpsBrain.score * 100)}%` : ""}
-              </div>
+              {gpsBrain.checked && (
+                <div className="mt-2 text-[10px] tracking-[0.14em] text-white/40">
+                  CHECKED BY BRAIN 2{gpsBrain.score != null ? ` · ${Math.round(gpsBrain.score * 100)}%` : ""}
+                </div>
+              )}
             </div>
           )}
           {gpsBrain?.error && (
