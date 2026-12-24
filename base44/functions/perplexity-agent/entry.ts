@@ -16,7 +16,8 @@
 //   max_output_tokens     optional output budget
 //   max_steps             optional research-step cap (direct-model default 3)
 //   response_format       optional structured-output format, passed through
-//   tools                 optional tool list; default [{ type: "web_search" }]
+//   (tools are fixed server-side to [{ type: "web_search" }] — callers
+//   cannot widen the tool surface on the app's key)
 //
 // Response: { id, model, status, answer, citations, sources, usage }
 //   answer    — aggregated output_text from the response's message items
@@ -87,7 +88,9 @@ export default async function (req) {
     if (Number.isFinite(body.max_output_tokens)) payload.max_output_tokens = body.max_output_tokens;
     if (body.response_format) payload.response_format = body.response_format;
 
-    const tools = Array.isArray(body.tools) && body.tools.length ? body.tools : [{ type: 'web_search' }];
+    // Web grounding only — the tool surface is fixed server-side so a
+    // caller cannot drive other Perplexity tools on the app's key.
+    const tools = [{ type: 'web_search' }];
     if (body.model) {
       // Direct model: web grounding is opt-in, so pass the tool explicitly,
       // and give the research loop room to search then answer.
@@ -108,6 +111,7 @@ export default async function (req) {
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(60000),
     });
 
     if (!res.ok) {
@@ -137,6 +141,9 @@ export default async function (req) {
       usage: result.usage || null,
     });
   } catch (err) {
+    if (err?.name === 'TimeoutError' || err?.name === 'AbortError') {
+      return Response.json({ error: 'Web research timed out — try again in a moment' }, { status: 504 });
+    }
     return Response.json({ error: String(err?.message || err) }, { status: 500 });
   }
 }
