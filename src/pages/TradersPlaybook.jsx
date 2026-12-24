@@ -32,7 +32,7 @@ export default function TradersPlaybook() {
   async function load() {
     try {
       const [profiles, lessonRows, paperRows] = await Promise.all([
-        base44.entities.TraderProfile.filter({}),
+        base44.entities.TraderProfile.filter({}, "-created_date", 1),
         base44.entities.TraderLessonProgress.list("-created_date", 100),
         base44.entities.PaperTrade.list("-created_date", 50),
       ]);

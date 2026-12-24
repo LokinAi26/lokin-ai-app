@@ -20,7 +20,7 @@ let loadedOnce = false;
 export function loadDriverPrefs({ force = false } = {}) {
   if (!force && loadedOnce) return Promise.resolve(getCachedPrefs());
   if (inflight) return inflight;
-  inflight = base44.entities.DriverPreference.filter({})
+  inflight = base44.entities.DriverPreference.filter({}, "-created_date", 1)
     .then((rows) => {
       const prefs = rows?.[0] || null;
       setCachedPrefs(prefs);

@@ -17,7 +17,7 @@ export default function Categories() {
   useEffect(() => { setPrefs(sharedPrefs); }, [sharedPrefs]);
 
   async function load() {
-    const b = await base44.entities.BlockedCustomer.filter({});
+    const b = await base44.entities.BlockedCustomer.filter({}, "-created_date", 200);
     setBlocked(b);
   }
   useEffect(() => { load(); }, []);

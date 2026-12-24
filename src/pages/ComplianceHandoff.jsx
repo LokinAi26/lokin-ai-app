@@ -9,7 +9,7 @@ export default function ComplianceHandoff(){
  const { refreshUser } = useAuth();
  const [step,setStep]=useState(0); const [status,setStatus]=useState("ready"); const [note,setNote]=useState(""); const [order,setOrder]=useState(null); const [loading,setLoading]=useState(Boolean(orderId));
 
- useEffect(()=>{(async()=>{if(!orderId)return; try{const rows=await base44.entities.MerchantOrder.filter({id:orderId});setOrder(rows?.[0]||null);}finally{setLoading(false);}})();},[orderId]);
+ useEffect(()=>{(async()=>{if(!orderId)return; try{const rows=await base44.entities.MerchantOrder.filter({id:orderId},"-created_date",1);setOrder(rows?.[0]||null);}finally{setLoading(false);}})();},[orderId]);
  const steps=useMemo(()=>[
   "Confirm order and sealed pickup requirements",
   "Verify the intended recipient is present",

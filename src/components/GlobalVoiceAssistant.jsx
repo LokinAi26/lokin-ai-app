@@ -154,7 +154,7 @@ async function persistSessionAction(kind) {
     };
     const tr = transitions[kind];
     if (!tr) return;
-    const sessions = await base44.entities.DriverSession.filter({ user_id: uid, status: tr.from }, "-started_at").catch(() => []);
+    const sessions = await base44.entities.DriverSession.filter({ user_id: uid, status: tr.from }, "-started_at", 1).catch(() => []);
     const active = sessions?.[0];
     if (active?.id) {
       await base44.entities.DriverSession.update(active.id, { status: tr.to, [tr.at]: new Date().toISOString() }).catch(() => {});

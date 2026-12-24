@@ -53,7 +53,7 @@ function MerchantsTab() {
   const [saving, setSaving] = useState(false);
 
   async function load() {
-    try { setMerchants(await base44.entities.MerchantPartner.filter({})); } catch { setMerchants([]); }
+    try { setMerchants(await base44.entities.MerchantPartner.filter({}, "name", 100)); } catch { setMerchants([]); }
   }
   useEffect(() => { load(); }, []);
 
@@ -106,9 +106,9 @@ function OrdersTab() {
       const user = await refreshUser();
       setMe(user);
       const [p, o, c] = await Promise.all([
-        base44.entities.MerchantPartner.filter({}),
-        base44.entities.MerchantOrder.filter({}, "-created_date"),
-        base44.entities.DriverCertification.filter({ status: "passed" }, "-completed_at"),
+        base44.entities.MerchantPartner.filter({}, "name", 100),
+        base44.entities.MerchantOrder.filter({}, "-created_date", 100),
+        base44.entities.DriverCertification.filter({ status: "passed" }, "-completed_at", 100),
       ]);
       setPartners(p || []);
       setOrders(o || []);

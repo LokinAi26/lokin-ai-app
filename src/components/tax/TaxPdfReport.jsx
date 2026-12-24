@@ -27,16 +27,17 @@ export default function TaxPdfReport() {
   const [end, setEnd] = useState(todayStr());
 
   useEffect(() => {
+    const range = { date: { $gte: start, $lte: end } };
     Promise.all([
-      base44.entities.Earning.filter({}, "date"),
-      base44.entities.MileageLog.filter({}, "date"),
+      base44.entities.Earning.filter(range, "date", 2000),
+      base44.entities.MileageLog.filter(range, "date", 2000),
     ])
       .then(([e, m]) => {
         setEarnings(e || []);
         setMileage(m || []);
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [start, end]);
 
   const { rangeEarnings, rangeMileage, gross, businessMiles, mileageDeduction, net, days } = useMemo(() => {
     const inRange = (d) => d && d >= start && d <= end;

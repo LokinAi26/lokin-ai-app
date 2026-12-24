@@ -28,32 +28,46 @@ export default function TaxExport() {
   const [earnings, setEarnings] = useState([]);
   const [mileage, setMileage] = useState([]);
   const [loading, setLoading] = useState(true);
-  const years = useMemo(() => {
-    const set = new Set([
-      ...earnings.map((e) => (e.date || "").slice(0, 4)),
-      ...mileage.map((m) => (m.date || "").slice(0, 4)),
-    ]);
-    set.delete("");
-    const list = [...set].filter((y) => /^\d{4}$/.test(y)).sort((a, b) => b.localeCompare(a));
-    const current = String(new Date().getFullYear());
-    return list.includes(current) ? list : [current, ...list];
-  }, [earnings, mileage]);
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const currentYear = String(new Date().getFullYear());
+  const [years, setYears] = useState([currentYear]);
+  const [year, setYear] = useState(currentYear);
 
+  // Year options come from the earliest logged record; each year's rows are
+  // fetched on their own, so a long history never loads at once.
   useEffect(() => {
     Promise.all([
-      base44.entities.Earning.filter({}, "date"),
-      base44.entities.MileageLog.filter({}, "date"),
+      base44.entities.Earning.list("date", 1),
+      base44.entities.MileageLog.list("date", 1),
+    ])
+      .then(([e, m]) => {
+        const earliest = [e?.[0]?.date, m?.[0]?.date]
+          .map((d) => String(d || "").slice(0, 4))
+          .filter((y) => /^\d{4}$/.test(y))
+          .sort()[0];
+        const first = earliest ? Number(earliest) : Number(currentYear);
+        const list = [];
+        for (let y = Number(currentYear); y >= first; y -= 1) list.push(String(y));
+        setYears(list);
+      })
+      .catch(() => setYears([currentYear]));
+  }, []);
+
+  useEffect(() => {
+    setLoading(true);
+    const range = { date: { $gte: `${year}-01-01`, $lte: `${year}-12-31` } };
+    Promise.all([
+      base44.entities.Earning.filter(range, "date", 2000),
+      base44.entities.MileageLog.filter(range, "date", 2000),
     ])
       .then(([e, m]) => {
         setEarnings(e || []);
         setMileage(m || []);
       })
       .finally(() => setLoading(false));
-  }, []);
+  }, [year]);
 
-  const yearEarnings = useMemo(() => earnings.filter((e) => (e.date || "").startsWith(year)), [earnings, year]);
-  const yearMileage = useMemo(() => mileage.filter((m) => (m.date || "").startsWith(year) && (m.type || "business") === "business"), [mileage, year]);
+  const yearEarnings = earnings;
+  const yearMileage = useMemo(() => mileage.filter((m) => (m.type || "business") === "business"), [mileage]);
 
   const gross = yearEarnings.reduce((s, r) => s + (Number(r.amount) || 0), 0);
   const businessMiles = yearMileage.reduce((s, r) => s + (Number(r.miles) || 0), 0);

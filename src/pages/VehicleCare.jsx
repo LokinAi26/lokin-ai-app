@@ -26,7 +26,7 @@ export default function VehicleCare() {
   const [searching, setSearching] = useState(false);
 
   async function load() {
-    setItems(await base44.entities.MaintenanceLog.filter({}, "created_date"));
+    setItems(await base44.entities.MaintenanceLog.filter({}, "created_date", 200));
   }
   useEffect(() => { load(); }, []);
 

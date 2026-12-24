@@ -41,7 +41,7 @@ export default function Certified() {
       try {
         const user = await refreshUser();
         setMe(user);
-        const rows = await base44.entities.DriverCertification.filter({ program: "cannabis_training" });
+        const rows = await base44.entities.DriverCertification.filter({ program: "cannabis_training" }, "-completed_at", 1);
         setCert(rows[0] || null);
       } catch {}
     })();

@@ -16,7 +16,7 @@ export default function ShiftMileageCard({ workStatus }) {
     let alive = true;
     async function loadToday() {
       try {
-        const rows = await base44.entities.MileageLog.filter({ date: localDateString() });
+        const rows = await base44.entities.MileageLog.filter({ date: localDateString() }, "-created_date", 200);
         if (alive) {
           setLoggedMiles(rows.reduce((sum, row) => sum + (Number(row.miles) || 0), 0));
           setLoggedSavings(rows.reduce((sum, row) => sum + (Number(row.deduction) || 0), 0));

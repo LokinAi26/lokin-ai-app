@@ -12,7 +12,7 @@ export default function AvoidList() {
   const [note, setNote] = useState("");
 
   async function load() {
-    setItems(await base44.entities.AvoidPlace.filter({}, "-created_date"));
+    setItems(await base44.entities.AvoidPlace.filter({}, "-created_date", 200));
   }
   useEffect(() => { load(); }, []);
 

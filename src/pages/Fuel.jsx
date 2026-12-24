@@ -33,8 +33,8 @@ export default function Fuel() {
 
   async function load() {
     const [d, p] = await Promise.all([
-      base44.entities.FuelDeal.filter({}, "price_per_gallon"),
-      base44.entities.FuelPurchase.filter({}, "-purchased_on"),
+      base44.entities.FuelDeal.filter({}, "price_per_gallon", 100),
+      base44.entities.FuelPurchase.filter({}, "-purchased_on", 100),
     ]);
     setDeals(d);
     setPurchases(p);

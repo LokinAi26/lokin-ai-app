@@ -16,10 +16,14 @@ export default function useFuelDeals() {
 
   useEffect(() => {
     let on = true;
-    base44.entities.FuelDeal.filter({}, "price_per_gallon")
+    const today = new Date().toISOString().slice(0, 10);
+    base44.entities.FuelDeal.filter(
+      { $or: [{ expires_on: { $exists: false } }, { expires_on: { $gte: today } }] },
+      "price_per_gallon",
+      100
+    )
       .then((rows) => {
         if (!on) return;
-        const today = new Date().toISOString().slice(0, 10);
         setDeals(
           rows
             .filter((d) => !d.expires_on || d.expires_on >= today)

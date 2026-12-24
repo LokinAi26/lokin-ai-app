@@ -48,15 +48,15 @@ export default function Settings() {
       const uid = me?.id;
       if (!uid) throw new Error("no user session");
       const [prefsList, blocked, fuel, avoid, earnings, offers, locators, gigs, purchases] = await Promise.all([
-        base44.entities.DriverPreference.filter({ created_by_id: uid }),
-        base44.entities.BlockedCustomer.filter({ created_by_id: uid }),
-        base44.entities.FuelPurchase.filter({ created_by_id: uid }),
-        base44.entities.AvoidPlace.filter({ created_by_id: uid }),
-        base44.entities.Earning.filter({ created_by_id: uid }),
-        base44.entities.Offer.filter({ created_by_id: uid }),
-        base44.entities.LocatorItem.filter({ created_by_id: uid }),
-        base44.entities.GigTask.filter({ assigned_to_id: uid }),
-        base44.entities.Base44Purchase.filter({ appUserId: uid }),
+        base44.entities.DriverPreference.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.BlockedCustomer.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.FuelPurchase.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.AvoidPlace.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.Earning.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.Offer.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.LocatorItem.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.GigTask.filter({ assigned_to_id: uid }, "-created_date", 500),
+        base44.entities.Base44Purchase.filter({ appUserId: uid }, "-created_date", 500),
       ]);
       await Promise.all([
         ...prefsList.map((p) => base44.entities.DriverPreference.delete(p.id)),

@@ -63,7 +63,7 @@ export default function InsuranceAdmin() {
       // Admin-only RLS prevents drivers from manufacturing their own quote or policy.
       let quote = null;
       if (["approved", "active"].includes(editing.status)) {
-        const existingQuotes = await base44.entities.InsuranceQuote.filter({ application_id: editing.id });
+        const existingQuotes = await base44.entities.InsuranceQuote.filter({ application_id: editing.id }, "-created_date", 1);
         quote = existingQuotes?.[0] || null;
         const quotePayload = {
           user_id: editing.user_id || null,
@@ -86,7 +86,7 @@ export default function InsuranceAdmin() {
 
       // "active" means the policy has actually been bound, so mirror it into a dedicated policy record.
       if (editing.status === "active") {
-        const existingPolicies = await base44.entities.InsurancePolicy.filter({ application_id: editing.id });
+        const existingPolicies = await base44.entities.InsurancePolicy.filter({ application_id: editing.id }, "-created_date", 1);
         const policyPayload = {
           user_id: editing.user_id || null,
           application_id: editing.id,

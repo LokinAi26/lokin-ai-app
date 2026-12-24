@@ -3,6 +3,20 @@ import { isVirginiaZipCode, normalizeZipCode } from "../../shared/virginia.ts";
 
 const DEFAULT_GEOFENCE_RADIUS_METERS = 1.5; // 5 feet
 
+// The store item catalog is reference data that changes only when a store sync
+// runs, so a warm invocation reuses it instead of re-reading it every visit.
+const CATALOG_TTL_MS = 5 * 60 * 1000;
+let catalogCache: { at: number; items: any[] } = { at: 0, items: [] };
+
+async function loadCatalog(base44: any) {
+  if (catalogCache.items.length && Date.now() - catalogCache.at < CATALOG_TTL_MS) {
+    return catalogCache.items;
+  }
+  const items = await base44.asServiceRole.entities.LocatorItem.filter({}, "-updated_date", 500, 0);
+  if (Array.isArray(items) && items.length) catalogCache = { at: Date.now(), items };
+  return Array.isArray(items) ? items : [];
+}
+
 function haversineMeters(lat1: number, lon1: number, lat2: number, lon2: number) {
   const toRad = (value: number) => (value * Math.PI) / 180;
   const dLat = toRad(lat2 - lat1);
@@ -34,7 +48,7 @@ export default async function triggerItemLocator(req: Request) {
       return Response.json({ triggered: false });
     }
 
-    const items = await base44.asServiceRole.entities.LocatorItem.filter({}, "-updated_date", 500, 0);
+    const items = await loadCatalog(base44);
     let bestStore: { name: string; distance: number } | null = null;
 
     for (const item of items) {
