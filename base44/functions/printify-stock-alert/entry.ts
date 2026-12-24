@@ -1,7 +1,7 @@
 import { createClientFromRequest } from "npm:@base44/sdk@0.8.40";
 import { secrets } from "base44:runtime";
 import { jsonRequest } from "../../shared/printRequest.ts";
-import { getGmailSender, gmailSendMessage } from "../../shared/gmailSend.ts";
+import { sendAppEmail } from "../../shared/appMail.ts";
 
 // Daily Printify stock scanner — alerts the app owner when branded items
 // drop below their configured enabled-variant threshold. Invoked by the
@@ -9,7 +9,7 @@ import { getGmailSender, gmailSendMessage } from "../../shared/gmailSend.ts";
 // on-demand from the Settings Stock Alert setup card.
 //
 // "Low" = enabled variant count below threshold; "Out" = 0 enabled variants.
-// Secret: PRINTIFY_API_TOKEN. Email: connected Gmail connector (gmail.send).
+// Secret: PRINTIFY_API_TOKEN. Email: Base44 built-in sender (appMail helper).
 
 const API = "https://api.printify.com/v1";
 
@@ -80,10 +80,6 @@ export default async function (req) {
       })
     );
 
-    // Gmail sender
-    const { token: gmailToken, fromEmail } = await getGmailSender(base44);
-    if (!gmailToken) return Response.json({ scanned: true, shopId, productsScanned: products.length, emailed: 0, reason: "Gmail not connected" });
-
     let emailed = 0;
     const alerts = [];
     for (const pref of prefs) {
@@ -109,7 +105,7 @@ export default async function (req) {
         `Restock or re-enable variants in your Printify dashboard to keep the LOKIN store live.\n\n` +
         `— LOKIN AI`;
       try {
-        await gmailSendMessage(gmailToken, fromEmail, toEmail, "", subject, body);
+        await sendAppEmail(base44, toEmail, subject, body);
         emailed++;
         alerts.push({ to: toEmail, count: lowItems.length });
       } catch (e) {

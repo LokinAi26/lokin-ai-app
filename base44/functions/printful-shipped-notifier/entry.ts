@@ -1,10 +1,10 @@
 import { createClientFromRequest } from "npm:@base44/sdk@0.8.40";
 import { secrets } from "base44:runtime";
 import { jsonRequest } from "../../shared/printRequest.ts";
-import { getGmailSender, gmailSendMessage } from "../../shared/gmailSend.ts";
+import { sendAppEmail } from "../../shared/appMail.ts";
 
 // Polls Printful for orders that just shipped and emails each customer a
-// shipping confirmation via the connected Gmail account. Dedups by order_id
+// shipping confirmation via Base44's built-in sender. Dedups by order_id
 // using the PrintfulShipment entity so each order is emailed exactly once.
 // Invoked by the "Printful Shipment Notifier" scheduled workflow.
 
@@ -19,8 +19,8 @@ async function pfGet(path, token, storeId) {
   return { ok: true, result: d.result, paging: d.paging };
 }
 
-// Gmail raw-message + sending live in base44/shared/gmailSend.ts (shared with
-// partner-outreach). Resolved here via getGmailSender + gmailSendMessage.
+// Email sending lives in base44/shared/appMail.ts (Base44 built-in
+// Core.SendEmail — no Gmail connector needed).
 
 export default async function (req) {
   try {
@@ -43,10 +43,6 @@ export default async function (req) {
     if (!storesRes.ok) return Response.json({ error: storesRes.error }, { status: storesRes.status });
     const storeId = String(storesRes.result?.[0]?.id || "");
     if (!storeId) return Response.json({ error: "No Printful store found" }, { status: 500 });
-
-    // Gmail connection + sender address (resolved once per run via shared helper).
-    const { token: gmailToken, fromEmail } = await getGmailSender(base44);
-    if (!gmailToken || !fromEmail) return Response.json({ error: "Gmail not connected" }, { status: 500 });
 
     // Gather shipped orders (fulfilled = fully shipped, partial = some packages shipped).
     const statuses = ["fulfilled", "partial"];
@@ -96,7 +92,7 @@ export default async function (req) {
           `Thank you for supporting LOKIN AI.\n\n` +
           `— LOKIN AI`;
 
-        await gmailSendMessage(gmailToken, fromEmail, email, name, subject, body);
+        await sendAppEmail(base44, email, subject, body);
         await base44.asServiceRole.entities.PrintfulShipment.create({
           order_id: String(o.id),
           customer_email: email,

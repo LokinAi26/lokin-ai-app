@@ -2,10 +2,10 @@
 // session earnings summary. Invoked by the "Weekly Driver Report" scheduled
 // workflow (Sundays 6pm local). Guarded by LOKIN_INTERNAL_JOB_KEY with an
 // admin-session fallback (the workflow runtime invokes as the app owner).
-// Email: connected Gmail connector (gmail.send) via the shared helper.
+// Email: Base44's built-in sender via the shared appMail helper.
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.44';
 import { hasInternalJobKey } from '../../shared/internalJobKey.ts';
-import { getGmailSender, gmailSendMessage } from '../../shared/gmailSend.ts';
+import { sendAppEmail } from '../../shared/appMail.ts';
 
 // IRS standard mileage rate — matches the rate used across LOKIN's mileage
 // tracking and tax export tools.
@@ -57,11 +57,6 @@ export default async function (req) {
     recipients = recipients.filter((r) => r.email);
     if (!recipients.length) {
       return Response.json({ error: 'No report recipient could be resolved' }, { status: 400 });
-    }
-
-    const { token: gmailToken, fromEmail } = await getGmailSender(base44);
-    if (!gmailToken) {
-      return Response.json({ sent: false, reason: 'Gmail not connected' }, { status: 200 });
     }
 
     // Weekly window: the 7 days ending now.
@@ -129,7 +124,7 @@ export default async function (req) {
         `— LOKIN AI`;
 
       try {
-        await gmailSendMessage(gmailToken, fromEmail, recipient.email, '', subject, bodyText);
+        await sendAppEmail(base44, recipient.email, subject, bodyText);
         sent++;
         reports.push({ to: recipient.email, gross, weeklyMiles, weeklyTaxSavings, totalTaxSavings, sessions: weekSessions.length });
       } catch (e) {
