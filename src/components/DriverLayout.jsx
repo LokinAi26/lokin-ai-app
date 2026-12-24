@@ -4,9 +4,13 @@ import { ChevronLeft, Navigation, Satellite } from "lucide-react";
 import { motion } from "framer-motion";
 import { LOKIN_NAV_CIRCLE, LOKIN_LOGO } from "@/components/Brand";
 import { LkNavDelivery, LkNavRoute, LkNavEarnings, LkNavMore, LkIconVoice } from "@/components/brand/LkIcons";
-import { base44 } from "@/api/base44Client";
 import { normalizeWorkStatus, resolveSessionRestoreRedirect, sessionStatusLabel } from "@/lib/sessionState";
 import { getPendingWorkStatus, subscribeWorkStatus } from "@/lib/workStatusStore";
+import { getCachedUserId } from "@/lib/driverPrefsCache";
+import { DriverPrefsProvider, loadDriverPrefs } from "@/context/DriverPrefsContext";
+import { EarningsProvider } from "@/context/EarningsContext";
+import { observeRelaunch } from "@/architecture/seams/index";
+import { syncPendingEventsSoon } from "@/lib/eventSyncWiring";
 import { ensureStarted as ensureLocationSession } from "@/lib/lokinLocationSession";
 
 import CommandEngine from "@/components/CommandEngine";
@@ -20,6 +24,10 @@ const NESTED_PATHS = [
   "/drive", "/brand", "/oasis", "/support", "/gigs", "/receipts", "/pricing", "/on-the-road", "/shop-deliver", "/driver-dispatch", "/vision-bridge",
   "/stash", "/stash/cart", "/green-delivery", "/insurance", "/onboarding",
   "/shift-report",
+  "/hotspots", "/tax", "/vehicle-care", "/safety", "/break-time", "/awareness",
+  "/connectivity", "/connect", "/opportunities", "/showcase", "/funding-command",
+  "/l3", "/vision-hud", "/5g", "/certified", "/merchant-hub", "/compliance-handoff",
+  "/printful-connect", "/insurance-admin",
 ];
 
 const TAB_ROOTS = {
@@ -77,10 +85,21 @@ export default function DriverLayout() {
 
   useEffect(() => {
     let alive = true;
-    base44.entities.DriverPreference.filter({}).then((p) => {
+    // Shared single-flight loader: this joins the provider's one mount fetch
+    // instead of issuing a second GET.
+    loadDriverPrefs().then((prefsRow) => {
       if (!alive) return;
-      const restoredStatus = normalizeWorkStatus(p[0]?.work_status);
+      const restoredStatus = normalizeWorkStatus(prefsRow?.work_status);
       setWorkStatus(restoredStatus);
+      // M1 WP5 observational seam (I75): materialize the IndexedDB event log
+      // and compare against the legacy restored status. Report only —
+      // DriverPreference.work_status remains the sole restore authority.
+      // M1 WP6: opportunistic idempotent sync of any events still pending.
+      getCachedUserId()
+        .then((uid) => observeRelaunch(uid || "unknown-driver", restoredStatus))
+        .then((report) => console.info("[m1-seam] relaunch equivalence", report))
+        .then(() => syncPendingEventsSoon())
+        .catch(() => {});
       const roamActive = sessionStorage.getItem("lokin_app_free_roam") === "1";
       setAppFreeRoam(roamActive);
       // DriverPreference.work_status is the sole session-restore authority.
@@ -135,6 +154,19 @@ export default function DriverLayout() {
     navigate(resumeUrl);
   }
 
+  // Every page gets a Back affordance in the shared header.
+  // Nested pages return to their owning tab (locator keeps its shop-flow step);
+  // everything else pops the navigation history when one exists, falling back
+  // to the delivery home root when the app was opened directly on this page.
+  function goBack() {
+    if (isNested) {
+      navigate(isShopFlow && loc.pathname === "/locator" ? "/shop-deliver" : TAB_ROOTS[currentTab]);
+      return;
+    }
+    if (window.history.state?.idx > 0) navigate(-1);
+    else navigate("/");
+  }
+
   function handleTabClick(tabKey) {
     if (tabKey === currentTab) {
       // Tapping the active tab pops to its root (iOS convention)
@@ -144,20 +176,21 @@ export default function DriverLayout() {
     navigate(lastPaths[tabKey] || TAB_ROOTS[tabKey]);
   }
 
-  return (
+  const tree = (
     <div className="min-h-[100dvh] bg-background text-foreground flex flex-col w-full">
       {!lockedGps && loc.pathname !== "/" && <header className="chrome-shell sticky top-0 z-30 pt-[env(safe-area-inset-top)] select-none">
         <div className="max-w-md mx-auto px-4 h-12 flex items-center justify-between">
-          {isNested ? (
-            <button onClick={() => navigate(isShopFlow && loc.pathname === "/locator" ? "/shop-deliver" : TAB_ROOTS[currentTab])} aria-label="Go back" className="flex items-center gap-1 -ml-1 py-1 select-none">
+          <div className="flex items-center gap-2">
+            <button onClick={goBack} aria-label="Go back" className="flex items-center gap-1 -ml-1 py-1 select-none">
               <ChevronLeft className="h-5 w-5 text-primary" />
               <span className="text-sm font-medium text-white/80">Back</span>
             </button>
-          ) : (
-            <button onClick={() => setCmdOpen(true)} aria-label="LOKIN command engine" className="flex items-center gap-1.5 select-none">
-              <img src={LOKIN_LOGO} alt="LOKIN AI — Unlock your potential" draggable="false" className="h-9 w-auto" />
-            </button>
-          )}
+            {!isNested && (
+              <button onClick={() => setCmdOpen(true)} aria-label="LOKIN command engine" className="select-none">
+                <img src={LOKIN_LOGO} alt="LOKIN AI — Unlock your potential" draggable="false" className="h-7 w-auto" />
+              </button>
+            )}
+          </div>
           <button onClick={() => navigate("/gps-command")} aria-label="GPS Command Center"
             className="flex h-8 w-8 items-center justify-center rounded-full border border-primary/40 bg-black/60 text-primary select-none active:scale-95 transition-transform"
             style={{ boxShadow: "0 0 10px rgba(124,252,30,.35)" }}>
@@ -231,5 +264,11 @@ export default function DriverLayout() {
       <OfflineSyncMonitor showPill={!lockedGps} />
       <GlobalVoiceAssistant open={voiceOpen} onOpenChange={setVoiceOpen} drivingMode={activeNavigation || (working && appFreeRoam)} />
     </div>
+  );
+
+  return (
+    <DriverPrefsProvider>
+      <EarningsProvider>{tree}</EarningsProvider>
+    </DriverPrefsProvider>
   );
 }

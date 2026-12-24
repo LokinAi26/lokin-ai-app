@@ -1,6 +1,11 @@
 import { useEffect, useState } from "react";
 import { Save, Check, Trash2 } from "lucide-react";
 import { base44 } from "@/api/base44Client";
+import { getCachedUserId } from "@/lib/driverPrefsCache";
+import { useAuth } from "@/lib/AuthContext";
+import { useDriverPrefs } from "@/context/DriverPrefsContext";
+import { observeGoalSet } from "@/architecture/seams/index";
+import { syncPendingEventsSoon } from "@/lib/eventSyncWiring";
 import { OPTIMIZATION_MODES, DAILY_GOAL_PRESETS } from "@/lib/deliveryLabels";
 import { USER_TYPES } from "@/lib/userTypes";
 import {
@@ -14,12 +19,28 @@ import OpenAICreditUsageGuardian from "@/components/OpenAICreditUsageGuardian";
 import { getAiConsent, setAiConsent } from "@/lib/aiConsent";
 
 export default function Settings() {
+  const { refreshUser } = useAuth();
   const [prefs, setPrefs] = useState(null);
   const [form, setForm] = useState(null);
   const [saved, setSaved] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
 
   const [deleting, setDeleting] = useState(false);
+  // Approach-alert mute (2026-11-17): same localStorage key the live map reads,
+  // so toggling it here updates the map instantly on the next session.
+  const [approachMuted, setApproachMuted] = useState(
+    () => { try { return localStorage.getItem("lokin:approachMuted") === "1"; } catch { return false; } }
+  );
+  function toggleApproachMuted() {
+    setApproachMuted((m) => {
+      const next = !m;
+      try { localStorage.setItem("lokin:approachMuted", next ? "1" : "0"); } catch { /* private mode */ }
+      return next;
+    });
+  }
+
+  // Shared single-fetch source for the DriverPreference row.
+  const { prefs: sharedPrefs, refreshPrefs } = useDriverPrefs();
 
   const [aiProcessingOn, setAiProcessingOn] = useState(() => getAiConsent() === "granted");
 
@@ -32,19 +53,19 @@ export default function Settings() {
   async function deleteAccount() {
     setDeleting(true);
     try {
-      const me = await base44.auth.me();
+      const me = await refreshUser();
       const uid = me?.id;
       if (!uid) throw new Error("no user session");
       const [prefsList, blocked, fuel, avoid, earnings, offers, locators, gigs, purchases] = await Promise.all([
-        base44.entities.DriverPreference.filter({ created_by_id: uid }),
-        base44.entities.BlockedCustomer.filter({ created_by_id: uid }),
-        base44.entities.FuelPurchase.filter({ created_by_id: uid }),
-        base44.entities.AvoidPlace.filter({ created_by_id: uid }),
-        base44.entities.Earning.filter({ created_by_id: uid }),
-        base44.entities.Offer.filter({ created_by_id: uid }),
-        base44.entities.LocatorItem.filter({ created_by_id: uid }),
-        base44.entities.GigTask.filter({ assigned_to_id: uid }),
-        base44.entities.Base44Purchase.filter({ appUserId: uid }),
+        base44.entities.DriverPreference.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.BlockedCustomer.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.FuelPurchase.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.AvoidPlace.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.Earning.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.Offer.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.LocatorItem.filter({ created_by_id: uid }, "-created_date", 500),
+        base44.entities.GigTask.filter({ assigned_to_id: uid }, "-created_date", 500),
+        base44.entities.Base44Purchase.filter({ appUserId: uid }, "-created_date", 500),
       ]);
       await Promise.all([
         ...prefsList.map((p) => base44.entities.DriverPreference.delete(p.id)),
@@ -69,39 +90,56 @@ export default function Settings() {
     }
   }
 
+  // Seed the form once from the shared preference row (one app-level fetch);
+  // never clobber edits already in progress.
   useEffect(() => {
-    base44.entities.DriverPreference.filter({}).then((p) => {
-      const def = p[0];
-      setPrefs(def);
-      setForm({
-        user_type: "driver",
-        vehicle_mpg: 26,
-        gas_price: 3.45,
-        min_per_hour: 22,
-        target_per_mile: 1.5,
-        max_wait_minutes: 15,
-        earnings_intelligence_enabled: true,
-        mileage_cost: 0.67,
-        daily_goal: 150,
-        weekly_goal: 850,
-        daily_hours_goal: 8,
-        optimization_mode: "most_profit",
-        accepted_categories: ["food_pickup", "grocery_shop_deliver", "grocery_pickup", "retail", "package"],
-        ...(def || {}),
-        human_acceptance_required: true,
-      });
+    if (!sharedPrefs || form) return;
+    const def = sharedPrefs;
+    setPrefs(def);
+    setForm({
+      user_type: "driver",
+      vehicle_mpg: 26,
+      gas_price: 3.45,
+      min_per_hour: 22,
+      target_per_mile: 1.5,
+      max_wait_minutes: 15,
+      earnings_intelligence_enabled: true,
+      mileage_cost: 0.67,
+      daily_goal: 150,
+      weekly_goal: 850,
+      daily_hours_goal: 8,
+      optimization_mode: "most_profit",
+      accepted_categories: ["food_pickup", "grocery_shop_deliver", "grocery_pickup", "retail", "package"],
+      ...(def || {}),
+      human_acceptance_required: true,
     });
-  }, []);
+  }, [sharedPrefs, form]);
 
   function set(k, v) { setForm({ ...form, [k]: v }); setSaved(false); }
 
   async function save() {
     const data = { ...form };
     delete data.id; delete data.created_date; delete data.updated_date; delete data.created_by_id;
+    const prevGoal = prefs?.daily_goal;
     let res;
     if (prefs?.id) res = await base44.entities.DriverPreference.update(prefs.id, data);
     else res = await base44.entities.DriverPreference.create(data);
     setPrefs(res); setSaved(true);
+    refreshPrefs(); // keep the shared row in sync for every consumer
+    // M1 WP8 observational dual-write (I75): an explicit daily-goal change
+    // appends GOAL_SET to the IndexedDB event log. The legacy
+    // DriverPreference write above is already committed and unaffected —
+    // this is fire-and-forget and never throws into the save flow.
+    const nextGoal = data.daily_goal;
+    if (
+      typeof nextGoal === "number" && Number.isFinite(nextGoal) && nextGoal > 0 &&
+      nextGoal !== prevGoal
+    ) {
+      getCachedUserId()
+        .then((uid) => observeGoalSet(uid || "unknown-driver", nextGoal))
+        .then(() => syncPendingEventsSoon())
+        .catch(() => {});
+    }
   }
 
   if (!form) return <div className="p-6 text-sm text-white/60">Loading…</div>;
@@ -181,6 +219,24 @@ export default function Settings() {
             </button>
           ))}
         </div>
+      </Section>
+
+      <Section title="Navigation">
+        <button
+          type="button"
+          onClick={toggleApproachMuted}
+          className={`w-full rounded-2xl border px-4 py-3 text-left transition-colors ${approachMuted ? "border-white/10 bg-white/[0.03]" : "border-primary/35 bg-primary/[0.07]"}`}
+        >
+          <div className="flex items-center justify-between gap-3">
+            <div>
+              <div className="text-sm font-bold text-white">Approach Alerts</div>
+              <div className="mt-0.5 text-[11px] text-white/45">Spoken warnings for hazards and delivery zones you reported near your route.</div>
+            </div>
+            <span className={`rounded-full border px-2.5 py-1 text-[10px] font-black ${approachMuted ? "border-white/10 text-white/40" : "border-primary/35 bg-primary/10 text-primary"}`}>
+              {approachMuted ? "MUTED" : "ON"}
+            </span>
+          </div>
+        </button>
       </Section>
 
       <button onClick={save} className="w-full rounded-2xl bg-primary text-primary-foreground font-bold py-3.5 glow-primary flex items-center justify-center gap-2 select-none">

@@ -28,10 +28,11 @@ export default function ShopDeliver() {
   async function load() {
     setLoading(true);
     try {
-      const all = await base44.entities.Offer.filter({}, "sequence");
-      const filtered = all
-        .filter((o) => SHOP_CATEGORIES.includes(o.category))
-        .sort((a, b) => (a.sequence ?? 999) - (b.sequence ?? 999));
+      const filtered = await base44.entities.Offer.filter(
+        { category: { $in: SHOP_CATEGORIES } },
+        "sequence",
+        50
+      );
       setOrders(filtered);
       setActive(0);
     } catch {

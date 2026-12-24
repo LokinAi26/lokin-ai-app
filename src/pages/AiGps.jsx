@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ChevronDown, ChevronUp, CircleCheck, Lock, MapPin, Mic, Move, Navigation, PackageSearch, Pause, Power, Radar, RefreshCw, Route as RouteIcon, Satellite, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUp, ArrowUpLeft, ArrowUpRight, ChevronDown, ChevronUp, CircleCheck, CircleDot, CornerUpLeft, CornerUpRight, Flag, Fuel, Lock, MapPin, Merge, Mic, Move, Navigation, PackageSearch, Pause, Power, Radar, RefreshCw, RotateCw, Route as RouteIcon, Satellite, Search, Split, Undo2, Volume2, VolumeX } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import SatelliteRoutePreview from "@/components/SatelliteRoutePreview";
 import RoadMatchedMap from "@/components/RoadMatchedMap";
+import { LOKIN_CENTER, LOKIN_SKYLINE_BG } from "@/components/Brand";
 import RouteImprovementAlert from "@/components/nav/RouteImprovementAlert";
 import { speakGuidance, unlockVoiceAudio } from "@/lib/lokinVoicePipeline";
 import VoicePicker from "@/components/VoicePicker";
 import { base44 } from "@/api/base44Client";
 import { guardedInvoke } from "@/lib/creditGuardian";
 import useLokinNavigation from "@/hooks/useLokinNavigation";
+import useFuelDeals, { netPrice as fuelNetPrice } from "@/hooks/useFuelDeals";
 import { dispatchLokinCommand, LOKIN_COMMANDS } from "@/lib/lokinCommandBus";
 import { formatDistance, formatDuration } from "@/lib/navigationGeometry";
 import { laneIndicationIcon, maneuverIconForStep } from "@/lib/maneuverIcons";
@@ -17,6 +19,10 @@ import { saveSessionRouteRecord } from "@/lib/sessionRouteRecord";
 import useRouteImprovementPush from "@/hooks/useRouteImprovementPush";
 import useNavHaptics from "@/hooks/useNavHaptics";
 import HudItemLocator from "@/components/vision/HudItemLocator";
+import GpsQuickSearch from "@/components/gps/GpsQuickSearch";
+import DestinationHours from "@/components/gps/DestinationHours";
+import Speedometer from "@/components/gps/Speedometer";
+import TrafficDelayHotspotAlert from "@/components/gps/TrafficDelayHotspotAlert";
 
 export default function AiGps() {
   const [params, setParams] = useSearchParams();
@@ -52,6 +58,7 @@ export default function AiGps() {
   const [cinematic, setCinematic] = useState(() => params.get("view") === "4d");
   const [destinationInput, setDestinationInput] = useState(explicitDestination);
   const [probingProvider, setProbingProvider] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
 
   useEffect(() => { setDestinationInput(explicitDestination); }, [explicitDestination]);
 
@@ -170,6 +177,18 @@ export default function AiGps() {
     setParams(next);
   }
 
+  // Quick search (locked GPS): re-point live navigation at the picked place.
+  function navigateToSearchedDestination(destination) {
+    if (!destination) return;
+    const next = new URLSearchParams(params);
+    next.set("focus", "locked");
+    next.set("destination", destination);
+    next.set("nav", "1");
+    next.set("view", mapView);
+    setParams(next, { replace: true });
+    setSearchOpen(false);
+  }
+
   async function loadDeliveryRoute() {
     if (loadingStops) return;
     setLoadingStops(true);
@@ -220,12 +239,22 @@ export default function AiGps() {
         setVoiceGuidance={setVoiceGuidance}
         guidanceAudioError={guidanceAudioError}
         onExit={() => navigate("/", { replace: true })}
+        searchOpen={searchOpen}
+        setSearchOpen={setSearchOpen}
+        onQuickSearch={navigateToSearchedDestination}
       />
     );
   }
 
   return (
-    <div className={`${locked ? "p-3 pt-[calc(0.75rem+env(safe-area-inset-top))]" : "p-4"} space-y-4 pb-6`}>
+    <div
+      className={`${locked ? "p-3 pt-[calc(0.75rem+env(safe-area-inset-top))]" : "p-4"} space-y-4 pb-6`}
+      style={{
+        backgroundImage: `linear-gradient(rgba(3, 9, 8, 0.84), rgba(2, 5, 4, 0.92)), url(${LOKIN_SKYLINE_BG})`,
+        backgroundSize: "cover",
+        backgroundPosition: "center",
+      }}
+    >
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2">
           <Radar className="h-5 w-5 text-accent" />
@@ -343,13 +372,18 @@ export default function AiGps() {
             <div className="min-w-0 flex-1">
               <div className="lokin-kicker lokin-kicker-lime">NEXT MANEUVER</div>
               <div className="mt-1 text-lg font-extrabold leading-tight text-white">{nav.maneuver?.maneuver?.instruction || "Continue on route"}</div>
-              <div className="mt-1 text-xs text-white/45 truncate">{nav.maneuver?.road_name || destinationAddresses[0] || "LOKIN road route"}</div>
+              <div className="mt-1 text-xs text-white/45 truncate">{nav.maneuver?.road_name || nav.maneuver?.destinations || destinationAddresses[0] || "LOKIN road route"}</div>
             </div>
             <div className="text-right shrink-0">
               <div className="lokin-hero-number font-display text-xl">{nav.maneuver?.distance_from_driver_m != null ? formatDistance(nav.maneuver.distance_from_driver_m) : "—"}</div>
               <div className="lokin-kicker mt-1">UNTIL TURN</div>
             </div>
           </div>
+          <Speedometer
+            speedMps={nav.rawPosition?.speed_mps}
+            latitude={nav.rawPosition?.latitude}
+            longitude={nav.rawPosition?.longitude}
+          />
           <div className="mt-3 grid grid-cols-4 gap-2 text-center">
             <NavMetric label="remaining" value={formatDistance(nav.remainingDistanceM)} />
             <NavMetric label="eta" value={formatDuration(nav.remainingDurationS)} />
@@ -477,13 +511,26 @@ export default function AiGps() {
 // show a different sign depending on the surface.
 const maneuverTurnIcon = maneuverIconForStep;
 
+// Unnamed steps (ramps, forks, exits) used to fall straight through to the
+// destination address, so a fork 0.4 mi ahead read "6633 East Virginia B…".
+// Signed destinations ("I 264 East: Norfolk") and the provider's own
+// instruction describe the maneuver itself; the address is the last resort.
+function maneuverBannerText(m) {
+  const road = String(m?.road_name || "").trim();
+  if (road) return road;
+  const signed = String(m?.destinations || "").trim();
+  if (signed) return signed;
+  const instruction = String(m?.maneuver?.instruction || "").trim();
+  return instruction && instruction !== "Continue" ? instruction : "";
+}
+
 function formatArrivalClock(remainingDurationS) {
   const s = Number(remainingDurationS);
   if (!Number.isFinite(s) || s <= 0) return "";
   return new Date(Date.now() + s * 1000).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
 }
 
-function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, routeLoadError, loadingStops, deliveryStops, destinationAddresses, doorPinArrived, voiceGuidance, setVoiceGuidance, guidanceAudioError, onExit }) {
+function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, routeLoadError, loadingStops, deliveryStops, destinationAddresses, doorPinArrived, voiceGuidance, setVoiceGuidance, guidanceAudioError, onExit, searchOpen, setSearchOpen, onQuickSearch }) {
   const [voicePanelOpen, setVoicePanelOpen] = useState(false);
   const [locatorOpen, setLocatorOpen] = useState(false);
   // Pull-down turn-by-turn list under the maneuver banner (Kendall
@@ -494,6 +541,10 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
   // synthetic click right after touchend; onClick checks this ref so the
   // click that trails a swipe does not immediately undo the swipe.
   const bannerSwipeAt = useRef(0);
+  // Fuel pill merged into the ETA sheet (Kendall 2026-10-08): the ETA card
+  // owns the toggle, the floating map pill is hidden while navigating.
+  const [fuelOpen, setFuelOpen] = useState(false);
+  const fuelDeals = useFuelDeals();
   // Hands-free voice entry ("Hey LOKIN, start item locator"): the locked nav
   // surface consumes the open event so the camera homing overlay mounts ON TOP
   // of live navigation instead of navigating away mid-drive.
@@ -512,7 +563,7 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
   const TurnIcon = maneuverTurnIcon(nav.maneuver);
   const bannerStreet = arrived
     ? "Destination reached"
-    : (nav.maneuver?.road_name || destinationAddresses[0] || "Follow the highlighted road");
+    : (maneuverBannerText(nav.maneuver) || destinationAddresses[0] || "Follow the highlighted road");
   // Current street (Kendall 2026-10-02): the road the driver is ON right now,
   // from the most recently passed maneuver. Distinct from bannerStreet (next maneuver).
   const currentStreet = (() => {
@@ -552,6 +603,8 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
     speedRaw != null && Number.isFinite(Number(speedRaw))
       ? Math.max(0, Math.round(Number(speedRaw) * 2.23694))
       : null;
+  // The destination the ETA card counts down to — the last geocoded stop.
+  const finalDestination = (nav.geocodedDestinations || [])[(nav.geocodedDestinations || []).length - 1] || null;
 
   return (
     <div className="fixed left-0 top-0 z-20 box-border h-[100dvh] w-screen max-w-[100vw] min-w-0 overflow-hidden overscroll-none bg-black text-white">
@@ -579,10 +632,16 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
           navigationStatus={nav.status}
           destinationSide={nav.route?.destination_side}
           doorPinArrived={doorPinArrived}
+          fuelOpen={fuelOpen}
+          onFuelToggle={setFuelOpen}
+          hideFuelPill={!!nav.route}
         />
       ) : (
-        <div className="absolute inset-0 flex items-center justify-center bg-[#081008] px-8 text-center">
+        <div className="absolute inset-0 flex items-center justify-center px-8 text-center">
+          <img src={LOKIN_SKYLINE_BG} alt="" aria-hidden="true" className="absolute inset-0 h-full w-full object-cover opacity-55" draggable={false} />
+          <div aria-hidden="true" className="absolute inset-0 bg-[linear-gradient(180deg,rgba(5,12,10,0.58),rgba(2,6,5,0.9))]" />
           <div>
+            <img src={LOKIN_CENTER} alt="" aria-hidden="true" className="mx-auto h-14 w-14 rounded-full border border-primary/35 bg-black/60 p-2 object-contain shadow-[0_0_18px_rgba(204,255,0,0.35)]" draggable={false} />
             <Radar className="mx-auto h-10 w-10 animate-pulse text-primary" />
             <div className="mt-4 font-display text-lg font-black tracking-[0.16em] text-primary">LOKIN GPS</div>
             <div className="mt-2 text-sm text-white/55">
@@ -638,7 +697,7 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
             </div>
             <div className="min-w-0 flex-1">
               <div className="lokin-kicker lokin-kicker-lime">{arrived ? "ARRIVED" : "NEXT MANEUVER"}</div>
-              <div className="truncate text-[clamp(1.35rem,6vw,1.8rem)] font-extrabold leading-tight text-white">{bannerStreet}</div>
+              <div className="line-clamp-2 break-words text-[clamp(1.15rem,5.2vw,1.6rem)] font-extrabold leading-tight text-white">{bannerStreet}</div>
             </div>
             <div className="shrink-0 text-white/45">
               {maneuverListOpen ? <ChevronUp className="h-5 w-5" /> : <ChevronDown className="h-5 w-5" />}
@@ -692,6 +751,21 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
         </div>
       )}
 
+      {/* Digital speedometer on the live navigation HUD (the card version
+          only renders on the pre-navigation screen). Bottom-left above the
+          current-street pill, level with the right control stack; the voice
+          panel and annotation chips sit above it when opened. */}
+      {nav.route && !arrived && !fuelOpen && (
+        <div className="pointer-events-none absolute left-[max(0.75rem,env(safe-area-inset-left))] bottom-[calc(12rem+env(safe-area-inset-bottom))] z-20">
+          <Speedometer
+            variant="hud"
+            speedMps={nav.rawPosition?.speed_mps}
+            latitude={nav.rawPosition?.latitude}
+            longitude={nav.rawPosition?.longitude}
+          />
+        </div>
+      )}
+
       {nav.offlineRoute && (
         <div className="pointer-events-none absolute left-1/2 top-[calc(11rem+env(safe-area-inset-top))] z-40 -translate-x-1/2 rounded-full border border-amber-300/40 bg-black/85 px-3 py-1.5 text-[9px] font-extrabold tracking-[0.12em] text-amber-200 backdrop-blur">
           OFFLINE · CACHED ROUTE DATA
@@ -700,11 +774,27 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
 
       <RouteImprovementAlert improvement={nav.routeImprovement} onApply={nav.applyRouteImprovement} onDismiss={nav.dismissRouteImprovement} floating />
 
+      {/* Logged delay hotspots (2026-10-07): one spoken alert when the driver
+          closes on a TrafficDelay they recorded in the last 3 days. */}
+      {nav.route && !arrived && (
+        <TrafficDelayHotspotAlert latitude={nav.rawPosition?.latitude} longitude={nav.rawPosition?.longitude} />
+      )}
+
       {/* Right control stack (2026-09-29 HUD cleanup, Google Maps reference):
           circular guidance-voice control above the ETA sheet. The pulsing Ask
           LOKIN mic was removed 2026-09-29: the top-bar LOKIN pill triggers the
           same Ask LOKIN action, so the mic was redundant. */}
-      <div className="absolute bottom-[calc(9rem+env(safe-area-inset-bottom))] right-3 z-40 flex flex-col gap-2.5">
+      <div className="absolute bottom-[calc(12rem+env(safe-area-inset-bottom))] right-3 z-40 flex flex-col gap-2.5">
+        {nav.route && (
+          <button
+            type="button"
+            onClick={() => setSearchOpen(true)}
+            aria-label="Quick search a destination"
+            className="flex h-14 w-14 items-center justify-center rounded-full border border-primary/50 bg-black/85 text-primary shadow-lg backdrop-blur active:scale-95"
+          >
+            <Search className="h-6 w-6" />
+          </button>
+        )}
         {nav.route && (
           <button
             type="button"
@@ -730,7 +820,7 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
       {/* Guidance voice panel: bottom-left above the ETA sheet (Kendall 2026-09-29:
           "move the voice picker down on to the hud"). */}
       {voicePanelOpen && nav.route && (
-        <div className="absolute left-3 bottom-[calc(9rem+env(safe-area-inset-bottom))] z-50 w-64 rounded-2xl border border-white/10 bg-black/92 p-3 shadow-2xl backdrop-blur-xl">
+        <div className="absolute left-3 bottom-[calc(12rem+env(safe-area-inset-bottom))] z-50 w-64 rounded-2xl border border-white/10 bg-black/92 p-3 shadow-2xl backdrop-blur-xl">
           <div className="mb-2 flex items-center justify-between gap-2">
             <div className="lokin-kicker">Guidance voice</div>
             <button
@@ -749,8 +839,8 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
 
       {/* Current street banner (Kendall 2026-10-02): small pill just above the
           ETA sheet showing the road the driver is actually on. */}
-      {nav.route && currentStreet && (
-        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(7.2rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-4">
+      {nav.route && currentStreet && !fuelOpen && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-[calc(12rem+env(safe-area-inset-bottom))] z-40 flex justify-center px-4">
           <div className="flex items-center gap-2 rounded-full border border-white/10 bg-black/75 px-4 py-2 backdrop-blur-xl">
             <div className="h-1.5 w-1.5 rounded-full bg-primary" />
             <div className="max-w-[70vw] truncate text-xs font-bold tracking-wide text-white/90">
@@ -777,6 +867,28 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
                   ? `Destination reached${doorPinArrived ? " \u00b7 saved door pin" : ""}`
                   : `${nav.remainingDistanceM != null ? formatDistance(nav.remainingDistanceM) : "\u2014"}${arrivalClock ? ` \u00b7 ${arrivalClock}` : ""}`}
               </div>
+              {fuelDeals && fuelDeals.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setFuelOpen((v) => !v)}
+                  aria-expanded={fuelOpen}
+                  aria-label="Best fuel prices nearby"
+                  className="mt-2 flex w-full items-center gap-2 rounded-xl border border-primary/40 bg-primary/10 px-3 py-2 text-left active:scale-[0.98]"
+                >
+                  <Fuel className="h-4 w-4 shrink-0 text-primary" />
+                  <span className="min-w-0 flex-1 truncate text-[11px] font-bold tracking-[0.06em] text-primary">
+                    ${fuelNetPrice(fuelDeals[0]).toFixed(2)}/GAL · BEST FUEL NEARBY
+                  </span>
+                  {fuelOpen ? <ChevronDown className="h-4 w-4 shrink-0 text-primary" /> : <ChevronUp className="h-4 w-4 shrink-0 text-primary" />}
+                </button>
+              )}
+              {finalDestination && (
+                <DestinationHours
+                  name={finalDestination.name}
+                  latitude={finalDestination.latitude}
+                  longitude={finalDestination.longitude}
+                />
+              )}
             </div>
             <button
               type="button"
@@ -787,6 +899,18 @@ function LockedGpsSurface({ nav, mapView, setMapView, cinematic, setCinematic, r
             </button>
           </div>
         </div>
+      )}
+
+      {/* GPS quick search: re-point live navigation at a searched place. */}
+      {searchOpen && (
+        <GpsQuickSearch
+          onClose={() => setSearchOpen(false)}
+          proximity={(() => {
+            const c = nav.snappedPosition?.coordinate;
+            return Array.isArray(c) && c.length >= 2 ? { longitude: Number(c[0]), latitude: Number(c[1]) } : null;
+          })()}
+          onSelect={onQuickSearch}
+        />
       )}
 
       {locatorOpen && <HudItemLocator onClose={() => setLocatorOpen(false)} />}

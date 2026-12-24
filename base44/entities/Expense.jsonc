@@ -43,7 +43,7 @@
     "date"
   ],
   "rls": {
-    "create": {
+    "read": {
       "$or": [
         {
           "created_by_id": "{{user.id}}"
@@ -55,7 +55,7 @@
         }
       ]
     },
-    "read": {
+    "create": {
       "$or": [
         {
           "created_by_id": "{{user.id}}"

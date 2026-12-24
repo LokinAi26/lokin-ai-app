@@ -248,7 +248,7 @@ function startRefresh() {
   if (refreshTimer) clearInterval(refreshTimer);
   refreshTimer = setInterval(function() {
     if (document.hidden !== true) loadSnapshot(false, false);
-  }, 10000);
+  }, 30000);
 }
 
 loading('Starting LOKIN Legacy Deck…');

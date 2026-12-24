@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import mapboxgl from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
-import { Layers3 } from "lucide-react";
+import { Layers3, Volume2, VolumeX } from "lucide-react";
 import { base44LiveFunctions } from "@/api/base44Client";
 import {
   rendererInterpolationBudgetMs,
@@ -15,6 +15,10 @@ import {
   createPoiAnchorLayer,
   getPoiAnchors,
 } from "@/lib/poiAnchors";
+import { hotspotFeatureCollection } from "@/lib/trafficHotspots";
+
+import GpsVoiceAnnotation from "@/components/gps/GpsVoiceAnnotation";
+import GpsApproachAlert from "@/components/gps/GpsApproachAlert";
 
 const ROUTE_SOURCE = "lokin-live-route";
 const ROUTE_CASING = "lokin-live-route-casing";
@@ -31,6 +35,13 @@ const LOKIN_LIME_ROUTE = "#A2EB1B";
 const STOPS_SOURCE = "lokin-delivery-stops";
 const STOPS_INK = "#06100A";
 const STOPS_FONT = ["Noto Sans Regular"];
+
+// Traffic-delay hotspots (2026-10-08): red pins for areas that frequently
+// cause delays (2+ logged reports), amber for occasional single reports.
+const HOTSPOTS_SOURCE = "lokin-traffic-hotspots";
+const HOTSPOT_RED = "#FF2D2D";
+const HOTSPOT_AMBER = "#FFB020";
+const HOTSPOT_INK = "#1A0505";
 
 // AERIAL mode is daytime satellite photography. The dusk treatment below is
 // what makes it read as night: a dark fill above the raster (but below the
@@ -237,6 +248,60 @@ function addDeliveryStopLayers(map, stops) {
       "text-ignore-placement": true,
     },
     paint: { "text-color": STOPS_INK },
+  });
+}
+
+function addTrafficHotspotLayers(map, hotspots) {
+  const data = hotspotFeatureCollection(hotspots);
+  if (map.getSource(HOTSPOTS_SOURCE)) {
+    map.getSource(HOTSPOTS_SOURCE).setData(data);
+    return;
+  }
+  map.addSource(HOTSPOTS_SOURCE, { type: "geojson", data });
+  map.addLayer({
+    id: "lokin-hotspot-halo",
+    type: "circle",
+    source: HOTSPOTS_SOURCE,
+    slot: "top",
+    paint: {
+      "circle-color": ["case", ["get", "frequent"], HOTSPOT_RED, HOTSPOT_AMBER],
+      "circle-opacity": 0.22,
+      "circle-blur": 0.9,
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 11, 16, 17, 30],
+    },
+  });
+  map.addLayer({
+    id: "lokin-hotspot-pin",
+    type: "circle",
+    source: HOTSPOTS_SOURCE,
+    slot: "top",
+    paint: {
+      "circle-color": ["case", ["get", "frequent"], HOTSPOT_RED, HOTSPOT_AMBER],
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 10, 5.5, 17, 8.5],
+      "circle-stroke-color": HOTSPOT_INK,
+      "circle-stroke-width": 2.5,
+      "circle-opacity": 0.96,
+    },
+  });
+  map.addLayer({
+    id: "lokin-hotspot-label",
+    type: "symbol",
+    source: HOTSPOTS_SOURCE,
+    slot: "top",
+    minzoom: 12,
+    layout: {
+      "text-field": ["get", "label"],
+      "text-font": STOPS_FONT,
+      "text-size": 10,
+      "text-offset": [0, -1.9],
+      "text-allow-overlap": true,
+      "text-ignore-placement": true,
+    },
+    paint: {
+      "text-color": ["case", ["get", "frequent"], HOTSPOT_RED, HOTSPOT_AMBER],
+      "text-halo-color": "#050505",
+      "text-halo-width": 1.2,
+    },
   });
 }
 
@@ -992,6 +1057,7 @@ function CinematicFpsMeter({ fullscreen = false, mapRef, showcaseRef }) {
 export default function LiveVectorMap({
   routeGeometry,
   deliveryStops = [],
+  trafficHotspots = [],
   snappedPosition,
   perspective = false,
   followDriver = true,
@@ -1014,7 +1080,6 @@ export default function LiveVectorMap({
   const ribbonRef = useRef(null);
   const poiLayerRef = useRef(null);
   const poiRefreshTimer = useRef(null);
-  const poiBackstopTimer = useRef(null);
   const poiIdleArmedRef = useRef(false);
   // Showcase orbit — native animation chain (Map3DElement flyCameraAround
   // pattern). One easeTo per orbit segment, chained on completion, supervised
@@ -1070,6 +1135,15 @@ export default function LiveVectorMap({
   cinematicRef.current = cinematic;
   // Honest retail data-service status: idle | loading | ready | error.
   const [retailStatus, setRetailStatus] = useState("idle");
+  // Approach-alert mute (2026-11-17): silences the spoken hazard/zone warnings
+  // that fire near voice-annotated records. Persists across map sessions via
+  // localStorage so the driver's choice survives a route reload or app restart.
+  const [approachMuted, setApproachMuted] = useState(
+    () => { try { return localStorage.getItem("lokin:approachMuted") === "1"; } catch { return false; } }
+  );
+  useEffect(() => {
+    try { localStorage.setItem("lokin:approachMuted", approachMuted ? "1" : "0"); } catch { /* private mode */ }
+  }, [approachMuted]);
 
   routeRef.current = routeGeometry;
   stopsRef.current = deliveryStops;
@@ -1078,23 +1152,14 @@ export default function LiveVectorMap({
   qualityRef.current = quality;
   callbacksRef.current = { onReady, onUnavailable };
 
-  // Name-layers gate (2026-12-09 HUD pass): the retail store-name labels
-  // and the POI badges are the map's building/place names. "Performance"
-  // quality strips them — but cinematic is Kendall's "everything in
-  // clear" view (names included), so while cinematic is on, the name
-  // layers run as if quality were balanced. Outside cinematic the
-  // driver's saved quality choice rules exactly as before.
-  function nameLayersAllowed() {
-    return style3dRef.current && (qualityRef.current !== "performance" || cinematicRef.current);
-  }
-
   // POI brand-mark anchors (Kendall's call 2026-09-27 — ship brand marks).
   // Anchors derive from the retail-extrusion OSM dataset (no second fetch):
   // named/brand-tagged buildings within 500 m of the route, ranked, max 12.
   function refreshPoiAnchors() {
     const map = mapRef.current;
     if (!map || !loadedRef.current || !map.isStyleLoaded()) return;
-    const allowed = nameLayersAllowed() && map.getZoom() >= POI_MIN_ZOOM;
+    const allowed =
+      style3dRef.current && qualityRef.current !== "performance" && map.getZoom() >= POI_MIN_ZOOM;
     if (!allowed) {
       try {
         if (map.getLayer(POI_LAYER_ID)) map.removeLayer(POI_LAYER_ID);
@@ -1135,20 +1200,8 @@ export default function LiveVectorMap({
           poiIdleArmedRef.current = true;
           map.once("idle", () => {
             poiIdleArmedRef.current = false;
-            window.clearTimeout(poiBackstopTimer.current);
             schedulePoiRefresh();
           });
-          // Hard backstop (2026-12-09 names fix): while driving, the
-          // follow camera eases almost continuously, so "idle" can starve
-          // for a whole drive and the name badges never populate. If the
-          // map has not settled within 2.5 s, refresh anyway — the anchor
-          // query is cheap and the set is capped at 12.
-          window.clearTimeout(poiBackstopTimer.current);
-          poiBackstopTimer.current = window.setTimeout(() => {
-            if (!poiIdleArmedRef.current) return;
-            poiIdleArmedRef.current = false;
-            refreshPoiAnchors();
-          }, 2500);
           return;
         }
       } catch {
@@ -1171,6 +1224,9 @@ export default function LiveVectorMap({
     let landmarkMoveEndHandler = null;
     let idleEnhanceId = null;
     let idleEnhanceTimer = null;
+    // ResizeObserver for the map container (assigned in start(), torn down in
+    // the cleanup below — so it must live in this effect's scope).
+    let containerObserver = null;
     // Honest retail data-service status (error pill, auto-retrying).
     const offRetailStatus = retailExtrusion.onStatus(setRetailStatus);
 
@@ -1229,7 +1285,8 @@ export default function LiveVectorMap({
         // WKWebView does not reliably fire window resize when the container
         // size changes (launch layout, rotation, safe-area shifts), which can
         // leave the map rendered as a small strip. A ResizeObserver on the
-        // container is the authoritative signal.
+        // container is the authoritative signal (assigned to the effect-scope
+        // containerObserver declared above, torn down in the cleanup).
         //
         // Belt-and-suspenders for the native shell: CSS inset-0 has failed to
         // size the container in TestFlight (Builds 24-26 rendered a ~120px
@@ -1255,8 +1312,6 @@ export default function LiveVectorMap({
         window.addEventListener("orientationchange", forceFullHeight);
         // Re-assert shortly after init in case layout settles late.
         fullHeightTimer = window.setTimeout(forceFullHeight, 500);
-
-        let containerObserver = null;
         try {
           const containerEl = containerRef.current;
           if (containerEl && typeof ResizeObserver !== "undefined") {
@@ -1402,7 +1457,7 @@ export default function LiveVectorMap({
             meshBuilder.startAnimations();
           }
           retailExtrusion.map = map;
-          retailExtrusion.setEnabled(nameLayersAllowed());
+          retailExtrusion.setEnabled(style3dRef.current && qualityRef.current !== "performance");
         });
 
         map.on("error", (event) => {
@@ -1447,7 +1502,6 @@ export default function LiveVectorMap({
       }
       poiLayerRef.current = null;
       window.clearTimeout(poiRefreshTimer.current);
-      window.clearTimeout(poiBackstopTimer.current);
       mapArchitect.destroy();
       baggz247Master.destroy();
       meshBuilder.destroy();
@@ -1457,8 +1511,10 @@ export default function LiveVectorMap({
       } catch {
         // Observer already gone.
       }
-      window.removeEventListener("resize", forceFullHeightFn);
-      window.removeEventListener("orientationchange", forceFullHeightFn);
+      if (forceFullHeightFn) {
+        window.removeEventListener("resize", forceFullHeightFn);
+        window.removeEventListener("orientationchange", forceFullHeightFn);
+      }
       window.clearTimeout(fullHeightTimer);
       map?.remove();
       mapRef.current = null;
@@ -1518,18 +1574,24 @@ export default function LiveVectorMap({
     else map.once("style.load", apply);
   }, [deliveryStops]);
 
+  // Traffic-delay hotspot pins (2026-10-08): red for frequent delay areas
+  // (2+ reports), amber for occasional ones. Data comes from the driver's
+  // own TrafficLog via useTrafficHotspots in RoadMatchedMap.
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !loadedRef.current) return;
-    // Cinematic override (2026-12-09): with cinematic on, a saved
-    // "performance" quality must not strip the 3D buildings or the name
-    // layers — cinematic presents as balanced. Non-cinematic behavior is
-    // unchanged: the saved quality rules exactly as before.
-    const effectiveQuality = cinematic && quality === "performance" ? "balanced" : quality;
-    mapArchitect.setQuality(!style3d ? "performance" : effectiveQuality);
-    retailExtrusion.setEnabled(style3d && effectiveQuality !== "performance");
+    const apply = () => addTrafficHotspotLayers(map, trafficHotspots);
+    if (map.isStyleLoaded()) apply();
+    else map.once("style.load", apply);
+  }, [trafficHotspots]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !loadedRef.current) return;
+    mapArchitect.setQuality(!style3d ? "performance" : quality);
+    retailExtrusion.setEnabled(style3d && quality !== "performance");
     refreshPoiAnchors();
-  }, [style3d, quality, cinematic]);
+  }, [style3d, quality]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -1573,28 +1635,6 @@ export default function LiveVectorMap({
     orbitActiveRef.current = false;
     showcaseRef.current = false;
     stationarySinceRef.current = null;
-    // Cinematic engage (2026-12-09): tapping cinematic lands the camera
-    // closer, at the full pitch, right away — instead of waiting for the
-    // next GPS fix to ease it there through the follow gates. The
-    // per-fix follow zoom keeps it there afterwards.
-    if (cinematic && followDriver && !interactingRef.current) {
-      const driver = displayedRef.current.coordinate;
-      if (driver) {
-        try {
-          map.easeTo({
-            center: driver,
-            offset: driverLockOffset(map, perspective),
-            zoom: clamp(map.getZoom() + 0.55, 16.6, 17.5),
-            ...(perspective ? { pitch: preferredPitchRef.current } : {}),
-            duration: 900,
-            easing: (value) => value * value * (3 - 2 * value),
-            essential: true,
-          });
-        } catch {
-          // Map mid-teardown; the follow camera converges on the next fix.
-        }
-      }
-    }
     if (!cinematic) return undefined;
 
     const killOrbitChain = () => {
@@ -1762,14 +1802,9 @@ export default function LiveVectorMap({
       // Suppressed while the showcase orbit owns the frame — in cinematic mode the
       // follow cam drives while moving (orbit only when stationary), the orbit
       // takes over after 6 s stopped.
-      const baseZoom = perspective
+      const targetZoom = perspective
         ? clamp(16.8 - Math.max(0, Number(speedMps || 0)) * 0.012, 16.0, 16.8)
         : clamp(17.1 - Math.max(0, Number(speedMps || 0)) * 0.015, 16.1, 17.1);
-      // Cinematic lands CLOSER (Kendall 2026-12-09 live test: the view
-      // read "far away" even with the route line guiding). +0.55 zoom
-      // while cinematic is on; the parked-flicker gates below still
-      // decide whether any given fix may move the camera at all.
-      const targetZoom = cinematicRef.current ? clamp(baseZoom + 0.55, 16.6, 17.5) : baseZoom;
       // Parked-flicker gate (2026-09-27): GPS fixes keep arriving ~1 Hz while
       // stationary, and every one re-eased the camera a few centimeters. The
       // camera never settled, and with fadeDuration 0 the basemap house-number
@@ -1932,6 +1967,35 @@ export default function LiveVectorMap({
         </button>
       )}
       {cinematic && status === "ready" && <CinematicFpsMeter fullscreen={fullscreen} mapRef={mapRef} showcaseRef={showcaseRef} />}
+      {/* GPS voice annotation (SPEC-002 section 6): mic button + provisional
+          DRIVER_REPORTED annotations. Only new chrome on the map surface. */}
+      {status === "ready" && (
+        <button
+          type="button"
+          aria-label={approachMuted ? "Unmute approach alerts" : "Mute approach alerts"}
+          aria-pressed={approachMuted}
+          onClick={() => setApproachMuted((m) => !m)}
+          className="absolute right-3 bottom-[calc(8.6rem+env(safe-area-inset-bottom))] z-30 flex h-12 w-12 items-center justify-center rounded-full border border-white/20 bg-black/85 text-white/80 shadow-lg backdrop-blur active:scale-95"
+        >
+          {approachMuted ? <VolumeX className="h-5 w-5 text-white/55" /> : <Volume2 className="h-5 w-5 text-accent" />}
+        </button>
+      )}
+      {status === "ready" && (
+        <>
+          <GpsVoiceAnnotation
+            mapRef={mapRef}
+            coordinate={normalizeCoordinate(snappedPosition?.coordinate)}
+          />
+          {/* Approach alerts (2026-11-17): one spoken warning when closing on a
+              voice-annotated Hazard/DeliveryZone. Lives on the live vector map
+              so it fires in both navigation and free-roam. */}
+          <GpsApproachAlert
+            latitude={normalizeCoordinate(snappedPosition?.coordinate)?.[1]}
+            longitude={normalizeCoordinate(snappedPosition?.coordinate)?.[0]}
+            muted={approachMuted}
+          />
+        </>
+      )}
       {status === "loading" && (
         <div className="absolute inset-0 z-10 flex items-center justify-center bg-[#111820]">
           <div className="flex items-center gap-2 text-xs font-semibold text-accent">

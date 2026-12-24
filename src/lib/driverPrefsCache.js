@@ -80,7 +80,7 @@ export async function writeWorkStatus(patch) {
       await base44.entities.DriverPreference.update(id, patch);
       return;
     }
-    const list = await base44.entities.DriverPreference.filter({}).catch(() => []);
+    const list = await base44.entities.DriverPreference.filter({}, "-created_date", 1).catch(() => []);
     const row = list?.[0] || null;
     if (row?.id) {
       setCachedPrefs({ ...row, ...patch });

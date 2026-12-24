@@ -11,7 +11,7 @@ export default function CategoryComparison() {
 
   useEffect(() => {
     let on = true;
-    base44.entities.DriverSession.filter({}, "-ended_at")
+    base44.entities.DriverSession.filter({}, "-ended_at", 300)
       .then((rows) => on && setSessions(rows || []))
       .catch(() => on && setSessions([]));
     return () => {

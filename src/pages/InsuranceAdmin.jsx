@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { ShieldCheck, Loader2 } from "lucide-react";
 import { base44 } from "@/api/base44Client";
+import { useAuth } from "@/lib/AuthContext";
 import { useToast } from "@/components/ui/use-toast";
 import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@/components/ui/select";
 
@@ -12,6 +13,7 @@ function Row({ label, children }) {
 }
 
 export default function InsuranceAdmin() {
+  const { refreshUser } = useAuth();
   const { toast } = useToast();
   const [apps, setApps] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -25,7 +27,7 @@ export default function InsuranceAdmin() {
     setLoading(true);
     try {
       const [u, list] = await Promise.all([
-        base44.auth.me().catch(() => null),
+        refreshUser(),
         base44.entities.InsuranceApplication.list("-created_date", 100),
       ]);
       setMe(u);
@@ -61,7 +63,7 @@ export default function InsuranceAdmin() {
       // Admin-only RLS prevents drivers from manufacturing their own quote or policy.
       let quote = null;
       if (["approved", "active"].includes(editing.status)) {
-        const existingQuotes = await base44.entities.InsuranceQuote.filter({ application_id: editing.id });
+        const existingQuotes = await base44.entities.InsuranceQuote.filter({ application_id: editing.id }, "-created_date", 1);
         quote = existingQuotes?.[0] || null;
         const quotePayload = {
           user_id: editing.user_id || null,
@@ -84,7 +86,7 @@ export default function InsuranceAdmin() {
 
       // "active" means the policy has actually been bound, so mirror it into a dedicated policy record.
       if (editing.status === "active") {
-        const existingPolicies = await base44.entities.InsurancePolicy.filter({ application_id: editing.id });
+        const existingPolicies = await base44.entities.InsurancePolicy.filter({ application_id: editing.id }, "-created_date", 1);
         const policyPayload = {
           user_id: editing.user_id || null,
           application_id: editing.id,

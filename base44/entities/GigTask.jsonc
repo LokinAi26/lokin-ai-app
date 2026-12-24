@@ -85,10 +85,13 @@
     "payout"
   ],
   "rls": {
-    "create": {
+    "read": {
       "$or": [
         {
           "created_by_id": "{{user.id}}"
+        },
+        {
+          "data.assigned_to_id": "{{user.id}}"
         },
         {
           "user_condition": {
@@ -97,7 +100,7 @@
         }
       ]
     },
-    "read": {
+    "create": {
       "$or": [
         {
           "created_by_id": "{{user.id}}"
@@ -115,6 +118,9 @@
           "created_by_id": "{{user.id}}"
         },
         {
+          "data.assigned_to_id": "{{user.id}}"
+        },
+        {
           "user_condition": {
             "role": "admin"
           }
@@ -125,6 +131,9 @@
       "$or": [
         {
           "created_by_id": "{{user.id}}"
+        },
+        {
+          "data.assigned_to_id": "{{user.id}}"
         },
         {
           "user_condition": {

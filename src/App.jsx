@@ -34,6 +34,7 @@ const ThankYou = lazy(() => import('./pages/ThankYou'));
 const Support = lazy(() => import('./pages/Support'));
 const GigTasks = lazy(() => import('./pages/GigTasks'));
 const Hotspots = lazy(() => import('./pages/Hotspots'));
+const TrafficLog = lazy(() => import('./pages/TrafficLog'));
 const Tax = lazy(() => import('./pages/Tax'));
 const Receipts = lazy(() => import('./pages/Receipts'));
 const VehicleCare = lazy(() => import('./pages/VehicleCare'));
@@ -63,6 +64,7 @@ const Login = lazy(() => import('./pages/Login'));
 const Register = lazy(() => import('./pages/Register'));
 const ForgotPassword = lazy(() => import('./pages/ForgotPassword'));
 const ResetPassword = lazy(() => import('./pages/ResetPassword'));
+const Mfa = lazy(() => import('./pages/Mfa'));
 const OAuthConsent = lazy(() => import('./pages/OAuthConsent'));
 const ShopifyEmbed = lazy(() => import('./pages/ShopifyEmbed'));
 const Stash = lazy(() => import('./pages/Stash'));
@@ -158,6 +160,7 @@ const AuthenticatedApp = () => {
           <Route path="/support" element={<Support />} />
           <Route path="/gigs" element={<GigTasks />} />
           <Route path="/hotspots" element={<Hotspots />} />
+          <Route path="/traffic" element={<TrafficLog />} />
           <Route path="/tax" element={<Tax />} />
           <Route path="/receipts" element={<Receipts />} />
           <Route path="/vehicle-care" element={<VehicleCare />} />
@@ -201,6 +204,7 @@ const AuthenticatedApp = () => {
       <Route path="/support-info" element={<SupportInfo />} />
       <Route path="/forgot-password" element={<ForgotPassword />} />
       <Route path="/reset-password" element={<ResetPassword />} />
+      <Route path="/mfa" element={<Mfa />} />
       <Route path="/oauth/consent" element={<OAuthConsent />} />
       <Route path="/ThankYou" element={<ThankYou />} />
       <Route path="*" element={<PageNotFound />} />

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Store, ShieldCheck, PackageCheck, AlertTriangle, RotateCcw, UserCheck, Lock, Plus, PackagePlus, Clock3, Truck, RefreshCw } from "lucide-react";
 import { base44 } from "@/api/base44Client";
+import { useAuth } from "@/lib/AuthContext";
 
 const TABS = [
   { key: "merchants", label: "Merchants" },
@@ -52,7 +53,7 @@ function MerchantsTab() {
   const [saving, setSaving] = useState(false);
 
   async function load() {
-    try { setMerchants(await base44.entities.MerchantPartner.filter({})); } catch { setMerchants([]); }
+    try { setMerchants(await base44.entities.MerchantPartner.filter({}, "name", 100)); } catch { setMerchants([]); }
   }
   useEffect(() => { load(); }, []);
 
@@ -92,6 +93,7 @@ function MerchantsTab() {
 }
 
 function OrdersTab() {
+  const { refreshUser } = useAuth();
   const [me, setMe] = useState(null);
   const [partners, setPartners] = useState([]);
   const [orders, setOrders] = useState([]);
@@ -101,12 +103,12 @@ function OrdersTab() {
   async function load() {
     setBusy(true);
     try {
-      const user = await base44.auth.me();
+      const user = await refreshUser();
       setMe(user);
       const [p, o, c] = await Promise.all([
-        base44.entities.MerchantPartner.filter({}),
-        base44.entities.MerchantOrder.filter({}, "-created_date"),
-        base44.entities.DriverCertification.filter({ status: "passed" }, "-completed_at"),
+        base44.entities.MerchantPartner.filter({}, "name", 100),
+        base44.entities.MerchantOrder.filter({}, "-created_date", 100),
+        base44.entities.DriverCertification.filter({ status: "passed" }, "-completed_at", 100),
       ]);
       setPartners(p || []);
       setOrders(o || []);

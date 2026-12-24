@@ -17,7 +17,7 @@ export default function Safety() {
   const timerRef = useRef(null);
 
   async function load() {
-    setContacts(await base44.entities.EmergencyContact.filter({}, "created_date"));
+    setContacts(await base44.entities.EmergencyContact.filter({}, "created_date", 50));
   }
   useEffect(() => { load(); }, []);
   useEffect(() => () => clearInterval(timerRef.current), []);

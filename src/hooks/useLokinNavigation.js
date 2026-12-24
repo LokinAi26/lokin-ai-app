@@ -26,6 +26,7 @@ import {
   reacquire as reacquireLocationSession,
 } from "@/lib/lokinLocationSession";
 import { reroutePolicy } from "@/lib/navigationQuality";
+import { logTrafficDelay, streetFromInstruction } from "@/lib/trafficDelayLog";
 import {
   navigationSampleIntervalMs,
   shouldAcceptNavigationSample,
@@ -40,7 +41,7 @@ import {
 } from "@/lib/navFusion";
 import { gpsSuperAgent } from "@/lib/gpsSuperAgent";
 import { withTimeout } from "@/lib/promiseTimeout";
-import { checkStoreGeofence, reportStoreArrival } from "@/lib/storeGeofence";
+import { checkStoreGeofence, reportNavigationActive, reportStoreArrival } from "@/lib/storeGeofence";
 import { speakGuidance } from "@/lib/lokinVoicePipeline";
 import { playNavCue } from "@/lib/navAudioCue";
 
@@ -97,6 +98,13 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
   const [liveVectorConfigured, setLiveVectorConfigured] = useState(null);
   const [providerProbeError, setProviderProbeError] = useState("");
   const [trafficEta, setTrafficEta] = useState(null);
+  // Mirror + dedupe refs for the spoken traffic-delay warning and the
+  // on-demand "check traffic" voice report.
+  const trafficEtaRef = useRef(null);
+  const trafficAlertDelayRef = useRef(0);
+  useEffect(() => { trafficEtaRef.current = trafficEta; }, [trafficEta]);
+  const voiceGuidanceRef = useRef(voiceGuidance);
+  voiceGuidanceRef.current = voiceGuidance;
   const [routeImprovement, setRouteImprovement] = useState(null);
   const [offlineRoute, setOfflineRoute] = useState(false);
   const [nativeRuntime, setNativeRuntime] = useState(null);
@@ -124,7 +132,8 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
   const arrivalAnnouncedRef = useRef("");
   const startedKeyRef = useRef("");
   const nativeSeenAtRef = useRef(0);
-  const lastNavFixRef = useRef(null); // latest accepted nav fix {lat, lon} for the grocery-geofence foreground re-check
+  const lastNavFixRef = useRef(null); // latest accepted nav fix {lat, lon, t} for the grocery-geofence foreground re-check
+  const geofenceOwnerRef = useRef({}); // identity for reportNavigationActive
   const webFixReceivedRef = useRef(false); // first web-geolocation fix arrived (watchdog guard)
   const lastAcceptedSampleRef = useRef(null);
   // HUD anti-flicker latches (2026-09-26): the maneuver card and ETA are
@@ -247,7 +256,7 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
         origin: { longitude: originCoord[0], latitude: originCoord[1] },
         destination_addresses: addresses,
         destination_coordinates: doorPinCoordinates(addresses),
-        options: { profile: "driving-traffic", curbApproach: true },
+        options: { profile: "driving-traffic", curbApproach: true, originHeading: reason === "initial" ? null : originHeadingForRoute(lastAcceptedSampleRef.current) },
       });
       if (requestId !== routeRequestRef.current) return null;
       const nextRoute = response.data?.route;
@@ -389,6 +398,36 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
       if (!eta || !Number.isFinite(Number(eta.duration_s))) return null;
       const stamped = { ...eta, received_at_ms: Date.now() };
       setTrafficEta(stamped);
+      // Spoken traffic-delay warning: compare the fresh live ETA with what the
+      // current plan would take from this position. A meaningful slowdown is
+      // announced once — attention chime + voice — so the driver never has to
+      // look at the screen. Re-arms once the delay clears; a further slowdown
+      // of a minute or more re-announces with the new number.
+      if (voiceGuidanceRef.current) {
+        const planRemainingS = Math.max(0, Number(activeRoute.duration_s || 0) * (1 - Number(snap.progress || 0)));
+        const delayS = Number(eta.duration_s) - planRemainingS;
+        if (planRemainingS > 60 && delayS >= 120 && delayS >= 0.15 * planRemainingS) {
+          const prevAnnounced = trafficAlertDelayRef.current;
+          if (prevAnnounced === 0 || Math.abs(delayS - prevAnnounced) >= 60) {
+            trafficAlertDelayRef.current = Math.round(delayS);
+            const mins = Math.max(1, Math.round(delayS / 60));
+            playNavCue("imminent");
+            speakGuidance(`Heads up — traffic on your route. You're running about ${mins} minute${mins === 1 ? "" : "s"} slower than planned.`);
+            // Delay log (2026-10-03): each announced slowdown is recorded with
+            // its location, magnitude and day part so the driver can review
+            // which areas to avoid at which hours.
+            const loggedManeuver = nextManeuverForSnap(activeRoute.maneuvers || [], snap, activeRoute.geometry?.coordinates || []);
+            logTrafficDelay({
+              coordinate: snap?.coordinate,
+              streetName: streetFromInstruction(loggedManeuver?.maneuver?.instruction || ""),
+              delayMinutes: mins,
+              source: "auto_warning",
+            });
+          }
+        } else {
+          trafficAlertDelayRef.current = 0;
+        }
+      }
       return stamped;
     } catch {
       // Keep the last valid traffic ETA rather than replacing it with a fabricated estimate.
@@ -401,6 +440,47 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
     const timer = window.setInterval(refreshTrafficEta, 30000);
     return () => window.clearInterval(timer);
   }, [enabled, route?.generated_at, refreshTrafficEta]);
+
+  // Voice-activated traffic/hazard report ("Hey LOKIN, check traffic"): the
+  // voice assistant dispatches lokin:traffic-report; while navigation is live
+  // this answers with the freshest real traffic ETA spoken through the same
+  // guidance audio. No route live → the event stays unhandled and the
+  // assistant reports that navigation isn't active.
+  useEffect(() => {
+    if (!enabled) return undefined;
+    const onTrafficReport = (e) => {
+      const activeRoute = routeRef.current;
+      if (!activeRoute) return;
+      const snap = snappedRef.current;
+      const eta = trafficEtaRef.current;
+      if (e?.detail) e.detail.handled = true;
+      const etaS = Number(eta?.duration_s);
+      if (!Number.isFinite(etaS)) {
+        speakGuidance("No traffic data yet for your route. LOKIN will warn you if that changes.");
+        return;
+      }
+      const mins = Math.max(1, Math.round(etaS / 60));
+      const planRemainingS = Math.max(0, Number(activeRoute.duration_s || 0) * (1 - Number(snap?.progress || 0)));
+      const delayS = etaS - planRemainingS;
+      const text = planRemainingS > 60 && delayS >= 120
+        ? `Traffic check: about ${mins} minutes to your last stop — running roughly ${Math.max(1, Math.round(delayS / 60))} minutes behind plan.`
+        : `Traffic check: about ${mins} minutes to your last stop. No significant delays.`;
+      playNavCue("approach");
+      speakGuidance(text);
+      // A voice-reported slowdown is logged too, tagged as a driver report.
+      if (planRemainingS > 60 && delayS >= 120) {
+        const loggedManeuver = nextManeuverForSnap(activeRoute.maneuvers || [], snap, activeRoute.geometry?.coordinates || []);
+        logTrafficDelay({
+          coordinate: snap?.coordinate,
+          streetName: streetFromInstruction(loggedManeuver?.maneuver?.instruction || ""),
+          delayMinutes: Math.max(1, Math.round(delayS / 60)),
+          source: "voice_report",
+        });
+      }
+    };
+    window.addEventListener("lokin:traffic-report", onTrafficReport);
+    return () => window.removeEventListener("lokin:traffic-report", onTrafficReport);
+  }, [enabled]);
 
   // Proactive faster-route detection: while mid-delivery, periodically request a
   // fresh traffic-aware route from the live position to the remaining stops and
@@ -479,6 +559,15 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
     return () => window.clearInterval(timer);
   }, [enabled, route?.generated_at, checkForRouteImprovement]);
 
+  // Tell the store geofence while turn-by-turn guidance is running, so a stop
+  // in traffic next to a store never auto-opens the item locator.
+  const guidingActive = enabled && normalizedDestinations.length > 0 && status !== "arrived" && status !== "idle";
+  useEffect(() => {
+    const owner = geofenceOwnerRef.current;
+    reportNavigationActive(owner, guidingActive);
+    return () => reportNavigationActive(owner, false);
+  }, [guidingActive]);
+
   useEffect(() => {
     if (!enabled) setStatus("idle");
     base44LiveFunctions.functions.invoke("navigation-engine", { action: "status" })
@@ -528,9 +617,10 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
     const navLat = Number(coord[1]);
     const navLon = Number(coord[0]);
     if (Number.isFinite(navLat) && Number.isFinite(navLon)) {
-      lastNavFixRef.current = { lat: navLat, lon: navLon };
+      const fixAt = Date.now();
+      lastNavFixRef.current = { lat: navLat, lon: navLon, t: fixAt };
       if (acceptedSample.dead_reckoned !== true) {
-        try { checkStoreGeofence(navLat, navLon); } catch { /* geofence is best-effort */ }
+        try { checkStoreGeofence(navLat, navLon, fixAt, "nav"); } catch { /* geofence is best-effort */ }
       }
     }
     // GPS Super Agent monitoring: read-only sample report (never alters the pipeline).
@@ -828,7 +918,9 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
     const onForeground = () => {
       const f = lastNavFixRef.current;
       if (f && Number.isFinite(f.lat) && Number.isFinite(f.lon)) {
-        try { checkStoreGeofence(f.lat, f.lon); } catch { /* best-effort */ }
+        // Replays the last fix with its own time, so it is not mistaken for a
+        // fresh stationary fix.
+        try { checkStoreGeofence(f.lat, f.lon, f.t, "nav"); } catch { /* best-effort */ }
       }
     };
     document.addEventListener("visibilitychange", onForeground);
@@ -1019,4 +1111,19 @@ export default function useLokinNavigation({ destinationAddresses = [], enabled 
     voiceSupported: voiceSupported(),
     nativeRuntime,
   };
+}
+
+// Direction of travel for the route request. Without it the provider may
+// start the route on the opposite carriageway, so a reroute while moving
+// opened with a U-turn behind the driver. Only a fresh fix taken while moving
+// carries a trustworthy course; parked or stale fixes send none.
+function originHeadingForRoute(sample) {
+  if (!sample) return null;
+  const heading = Number(sample.heading);
+  const speed = Number(sample.speed_mps);
+  const ageMs = Date.now() - Number(sample.timestamp || 0);
+  if (sample.heading == null || !Number.isFinite(heading) || heading < 0) return null;
+  if (!Number.isFinite(speed) || speed < 3) return null;
+  if (!Number.isFinite(ageMs) || ageMs > 10000) return null;
+  return Math.round(heading) % 360;
 }

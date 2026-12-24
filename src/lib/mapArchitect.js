@@ -454,6 +454,10 @@ export class MasterBuilder {
         type: "model",
         source: sourceId,
         layout: { "model-id": modelId },
+        // Mapbox defaults model-emissive-strength to 0 ("no emission"), which
+        // kills the glTF emissive windows our city/landmark models depend on.
+        // 1.0 restores the designed glow; above 1.0 blooms light outward.
+        paint: { "model-emissive-strength": 1.25 },
       });
       const record = { name, lng, lat, modelUrl, scale, modelId, sourceId, layerId };
       this.landmarks.set(name, record);
@@ -787,33 +791,35 @@ export class MasterBuilder {
   // Batch 3 landmarks. Proximity-gated like the signature landmarks:
   // definitions queue here; GLB bytes fetch only when the camera comes
   // within radiusM (see placeLandmarksNear).
-  // NOTE: these GLBs predate the street-detail pass. Refreshed GLBs
-  // (storefronts/awnings/lights/bollards) swap in by updating the url
-  // strings below — one array, no other code changes.
+  // Refreshed 2026-10-06/07: street-detail GLBs (storefronts/awnings/
+  // streetlights/bollards) + facade-realism v2 materials (brick coursing +
+  // mortar/bump, curtain-wall mullion grid, procedural gravel roofs).
+  // Future material refreshes swap in by updating the url strings below —
+  // one array, no other code changes.
   registerCityModels() {
     const cities = [
-      { id: "city-ashland", name: "Ashland", lat: 37.7625, lng: -77.475, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/f21a013e8_ashland-facade-2026-10-03.glb" },
-      { id: "city-chesapeake", name: "Chesapeake", lat: 36.775, lng: -76.245, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/977f25d7e_chesapeake-facade-2026-10-03.glb" },
-      { id: "city-chester", name: "Chester", lat: 37.3625, lng: -77.44, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/fc78e24dc_chester-facade-2026-10-03.glb" },
-      { id: "city-colonial-heights", name: "Colonial Heights", lat: 37.245, lng: -77.41, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/6b9a6c1ee_colonial-heights-facade-2026-10-03.glb" },
-      { id: "city-franklin", name: "Franklin", lat: 36.678, lng: -76.923, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/87956168c_franklin-facade-2026-10-03.glb" },
-      { id: "city-fredericksburg", name: "Fredericksburg", lat: 38.305, lng: -77.465, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/40013a811_fredericksburg-facade-2026-10-03.glb" },
-      { id: "city-hampton", name: "Hampton", lat: 37.028, lng: -76.342, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/e906ad5d0_hampton-facade-2026-10-03.glb" },
-      { id: "city-hopewell", name: "Hopewell", lat: 37.2975, lng: -77.29, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/f650774fb_hopewell-facade-2026-10-03.glb" },
-      { id: "city-mechanicsville", name: "Mechanicsville", lat: 37.6225, lng: -77.365, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/6b1bde874_mechanicsville-facade-2026-10-03.glb" },
-      { id: "city-midlothian", name: "Midlothian", lat: 37.5005, lng: -77.65, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/bd0e69db4_midlothian-facade-2026-10-03.glb" },
-      { id: "city-newport-news", name: "Newport News", lat: 36.982, lng: -76.432, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/ed52ab0a3_newport-news-facade-2026-10-03.glb" },
-      { id: "city-norfolk", name: "Norfolk", lat: 36.853, lng: -76.29, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/f1f6acdba_norfolk-facade-2026-10-03.glb" },
-      { id: "city-petersburg", name: "Petersburg", lat: 37.2325, lng: -77.405, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/4f698ebbe_petersburg-facade-2026-10-03.glb" },
-      { id: "city-poquoson", name: "Poquoson", lat: 37.128, lng: -76.372, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/212d58fa8_poquoson-facade-2026-10-03.glb" },
-      { id: "city-portsmouth", name: "Portsmouth", lat: 36.8365, lng: -76.3035, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/d74a11d04_portsmouth-facade-2026-10-03.glb" },
-      { id: "city-richmond", name: "Richmond", lat: 37.5405, lng: -77.4455, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/4754fbb26_richmond-facade-2026-10-03.glb" },
-      { id: "city-short-pump", name: "Short Pump", lat: 37.6525, lng: -77.525, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/c9656ac67_short-pump-facade-2026-10-03.glb" },
-      { id: "city-suffolk", name: "Suffolk", lat: 36.732, lng: -76.582, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/811fc5eac_suffolk-facade-2026-10-03.glb" },
-      { id: "city-tappahannock", name: "Tappahannock", lat: 37.9275, lng: -76.86, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/b6e7c496a_tappahannock-facade-2026-10-03.glb" },
-      { id: "city-virginia-beach", name: "Virginia Beach", lat: 36.8525, lng: -75.98, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/287d12bd0_vb-oceanfront-facade-2026-10-02.glb" },
-      { id: "city-west-point", name: "West Point", lat: 37.5355, lng: -76.8, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/5afac2533_west-point-facade-2026-10-03.glb" },
-      { id: "city-williamsburg", name: "Williamsburg", lat: 37.272, lng: -76.708, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/bcb9c36f0_williamsburg-facade-2026-10-03.glb" },
+      { id: "city-ashland", name: "Ashland", lat: 37.7625, lng: -77.475, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/481f98457_ashland-street-matv2-2026-10-05.glb" },
+      { id: "city-chesapeake", name: "Chesapeake", lat: 36.775, lng: -76.245, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/9ce744d55_chesapeake-street-matv2-2026-10-05.glb" },
+      { id: "city-chester", name: "Chester", lat: 37.3625, lng: -77.44, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/c5faaf320_chester-street-matv2-2026-10-05.glb" },
+      { id: "city-colonial-heights", name: "Colonial Heights", lat: 37.245, lng: -77.41, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/5eb4495c7_colonial-heights-street-matv2-2026-10-05.glb" },
+      { id: "city-franklin", name: "Franklin", lat: 36.678, lng: -76.923, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/f309a28a6_franklin-street-matv2-2026-10-05.glb" },
+      { id: "city-fredericksburg", name: "Fredericksburg", lat: 38.305, lng: -77.465, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/ff2ea27c7_fredericksburg-street-matv2-2026-10-05.glb" },
+      { id: "city-hampton", name: "Hampton", lat: 37.028, lng: -76.342, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/7287ccdcb_hampton-street-matv2-2026-10-05.glb" },
+      { id: "city-hopewell", name: "Hopewell", lat: 37.2975, lng: -77.29, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/0ecc56317_hopewell-street-matv2-2026-10-05.glb" },
+      { id: "city-mechanicsville", name: "Mechanicsville", lat: 37.6225, lng: -77.365, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/19bdd2f06_mechanicsville-street-matv2-2026-10-05.glb" },
+      { id: "city-midlothian", name: "Midlothian", lat: 37.5005, lng: -77.65, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/5e7c31a22_midlothian-street-matv2-2026-10-05.glb" },
+      { id: "city-newport-news", name: "Newport News", lat: 36.982, lng: -76.432, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/bc50199d7_newport-news-street-matv2-2026-10-05.glb" },
+      { id: "city-norfolk", name: "Norfolk", lat: 36.853, lng: -76.29, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/ebdcdb337_norfolk-street-matv2-2026-10-05.glb" },
+      { id: "city-petersburg", name: "Petersburg", lat: 37.2325, lng: -77.405, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/20dbb6fa7_petersburg-street-matv2-2026-10-05.glb" },
+      { id: "city-poquoson", name: "Poquoson", lat: 37.128, lng: -76.372, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/aa1e63f25_poquoson-street-matv2-2026-10-05.glb" },
+      { id: "city-portsmouth", name: "Portsmouth", lat: 36.8365, lng: -76.3035, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/57006873a_portsmouth-street-matv2-2026-10-05.glb" },
+      { id: "city-richmond", name: "Richmond", lat: 37.5405, lng: -77.4455, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/994ae7fe7_richmond-street-matv2-2026-10-05.glb" },
+      { id: "city-short-pump", name: "Short Pump", lat: 37.6525, lng: -77.525, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/5b51dac23_short-pump-street-matv2-2026-10-05.glb" },
+      { id: "city-suffolk", name: "Suffolk", lat: 36.732, lng: -76.582, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/a9e0110b7_suffolk-street-matv2-2026-10-05.glb" },
+      { id: "city-tappahannock", name: "Tappahannock", lat: 37.9275, lng: -76.86, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/1e055a67a_tappahannock-street-matv2-2026-10-05.glb" },
+      { id: "city-virginia-beach", name: "Virginia Beach", lat: 36.8525, lng: -75.98, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/d003ad3ab_vb-oceanfront-street-matv2-2026-10-05.glb" },
+      { id: "city-west-point", name: "West Point", lat: 37.5355, lng: -76.8, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/0b2a6af4f_west-point-street-matv2-2026-10-05.glb" },
+      { id: "city-williamsburg", name: "Williamsburg", lat: 37.272, lng: -76.708, url: "https://base44.app/api/apps/6a7a1c830b6bae64604c3139/files/mp/public/6a7a1c830b6bae64604c3139/c7ef88aef_williamsburg-street-matv2-2026-10-05.glb" },
     ];
     for (const c of cities) {
       // Proximity-gated: queue the definition; the GLB fetches when the
@@ -1172,26 +1178,38 @@ export class MeshBuilder {
   // Drives the arch bridge animation each frame: spans rise from the road when
   // placed, the geometry tracks camera zoom through short paint transitions,
   // and the arches shimmer subtly so the spans read as part of the living scene.
-  renderBridgeFrame(timestamp) {
+  //
+  // Perf (2026-10-07 drive, 15-39 FPS in 4D): every paint change here forces
+  // the extrusion layer to re-evaluate. The camera moves on every GPS fix
+  // while driving, and this used to restyle the spans on every move frame,
+  // with the height re-quantized to 1% of a speed-dependent zoom. Height now
+  // steps in 5% increments (the 320 ms transition hides the steps), and the
+  // shimmer only runs while the camera is still.
+  renderBridgeFrame(timestamp, { shimmer = true } = {}) {
     const map = this.map;
     if (!map || !map.getLayer(BRIDGE_LAYER_ID) || this.bridges.length === 0) return;
     try {
-      const scale = Math.round(this.bridgeScaleFactor(timestamp) * 100) / 100;
+      const rising = this.riseStartedAt != null;
+      const factor = this.bridgeScaleFactor(timestamp);
+      const scale = rising ? Math.round(factor * 100) / 100 : Math.round(factor * 20) / 20;
       if (scale !== this.lastBridgeScale) {
         this.lastBridgeScale = scale;
         map.setPaintProperty(BRIDGE_LAYER_ID, "fill-extrusion-height-transition", { duration: BRIDGE_SCALE_TRANSITION_MS, delay: 0 });
         map.setPaintProperty(BRIDGE_LAYER_ID, "fill-extrusion-height", ["*", ["get", "height"], scale]);
       }
-      const shimmer = (Math.sin((timestamp / BRIDGE_SHIMMER_PERIOD_MS) * Math.PI * 2) + 1) / 2;
-      map.setPaintProperty(BRIDGE_LAYER_ID, "fill-extrusion-opacity", 0.9 + shimmer * 0.1);
+      if (shimmer && !map.isMoving()) {
+        const wave = (Math.sin((timestamp / BRIDGE_SHIMMER_PERIOD_MS) * Math.PI * 2) + 1) / 2;
+        map.setPaintProperty(BRIDGE_LAYER_ID, "fill-extrusion-opacity", 0.9 + wave * 0.1);
+      }
     } catch {
       // Style may be mid-switch; the next frame retries.
     }
   }
 
-  // Camera-move hook: keeps scaling smooth between animation frames.
+  // Camera-move hook: keeps the span height tracking zoom between animation
+  // frames. Height only; the shimmer belongs to the timed tick.
   renderBridgeScale() {
-    this.renderBridgeFrame(performance.now());
+    this.renderBridgeFrame(performance.now(), { shimmer: false });
   }
 
   startAnimations() {

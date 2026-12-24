@@ -1,14 +1,18 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { Mic, Radio, Volume2, Pause, Play, Power, Lock } from "lucide-react";
+import { Mic, Radio, Volume2, Pause, Play, Power, Lock, ChevronLeft } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { base44 } from "@/api/base44Client";
+import { useDriverPrefs } from "@/context/DriverPrefsContext";
+import { useEarnings } from "@/context/EarningsContext";
 import VoiceClockHands from "@/components/VoiceClockHands";
 import { consumeExternalCommandFromLocation } from "@/lib/lokinCommandBus";
 import { validateExternalCommand } from "@/lib/lokinCommandPolicy";
 import { askBrain } from "@/lib/lokinBrain";
 import { createOrQueue } from "@/lib/offlineQueue";
 import { getCachedUserId, writeWorkStatus } from "@/lib/driverPrefsCache";
+import { observeLockIn } from "@/architecture/seams/index";
+import { syncPendingEventsSoon } from "@/lib/eventSyncWiring";
 import { setAiConsent } from "@/lib/aiConsent";
 import { speakLokin, canRecordVoice, startVoiceRecording, transcribeVoiceBlob, unlockVoiceAudio, stopSpeaking } from "@/lib/lokinVoicePipeline";
 import VoicePicker from "@/components/VoicePicker";
@@ -41,6 +45,9 @@ const NAV_COMMANDS = [
   // reports that nothing is running.
   { keys: ["barcode scanner", "scan barcode", "start item locator", "open item locator", "item locator mode", "camera locator", "beep seek", "start the locator", "locator camera"], event: "lokin:open-item-locator", to: "/locator", label: "Item locator camera on. Confirm the target on screen.", fallbackLabel: "Opening the item locator." },
   { keys: ["close item locator", "stop item locator", "close locator", "stop locator", "stop scanning", "close scanner", "close the camera", "stop the camera"], event: "lokin:close-item-locator", label: "Item locator closed.", unhandledLabel: "The item locator isn't open." },
+  // Traffic/hazard report: while navigation is live the nav hook speaks the
+  // real report itself (label empty so the assistant never double-speaks).
+  { keys: ["traffic report", "check traffic", "any traffic", "traffic delay", "traffic update", "road hazard", "road hazards", "hazards", "how is traffic", "hows traffic", "traffic ahead"], event: "lokin:traffic-report", label: "", unhandledLabel: "Navigation isn't active, so there's no route traffic to check." },
   { keys: ["find item", "item locator", "locate item", "where is", "smart shop", "find everything", "grocery", "shopping list", "locate product"], to: "/locator", label: "Opening Smart Shop Item Locator" },
   { keys: ["shop and deliver", "shopping order", "shopping route", "grocery delivery", "instacart order", "spark order"], to: "/shop-deliver", label: "Opening Shop and Deliver" },
   { keys: ["gps command", "gps dashboard", "gps diagnostics", "command center", "gps control"], to: "/gps-command", label: "Opening GPS Command Center" },
@@ -66,6 +73,20 @@ function matchMusic(text) {
   const t = normalizeText(text);
   for (const c of MUSIC_ACTIONS) if (c.keys.some((k) => t.includes(normalizeText(k)))) return c;
   return null;
+}
+
+// Session earnings readout — spoken so the driver never looks at the screen.
+// Matched BEFORE the /earnings nav command (whose keys include "earning"),
+// so "read my earnings" speaks the number instead of opening the page.
+const SESSION_EARNINGS_KEYS = [
+  "session earnings", "read my earnings", "read out my earnings",
+  "read out earnings", "current earnings", "say my earnings",
+  "what are my earnings", "how are my earnings", "earnings so far",
+];
+
+function matchSessionEarningsReadout(text) {
+  const t = normalizeText(text);
+  return SESSION_EARNINGS_KEYS.some((k) => t.includes(normalizeText(k)));
 }
 
 function matchCommand(text) {
@@ -109,6 +130,15 @@ async function persistSessionAction(kind) {
     const patch = patches[kind];
     if (patch) await writeWorkStatus(patch);
     if (kind === "lockin") return;
+    if (patch?.work_status === "working") {
+      // M1 WP5 observational seam (I75): voice lock-in / resume appends
+      // SESSION_STARTED to the IndexedDB event log. Fire-and-forget.
+      // M1 WP6: opportunistic idempotent sync of the pending event log.
+      getCachedUserId()
+        .then((uid) => observeLockIn(uid || "unknown-driver"))
+        .then(() => syncPendingEventsSoon())
+        .catch(() => {});
+    }
     const uid = await getCachedUserId();
     if (!uid) return;
     if (kind === "start") {
@@ -124,7 +154,7 @@ async function persistSessionAction(kind) {
     };
     const tr = transitions[kind];
     if (!tr) return;
-    const sessions = await base44.entities.DriverSession.filter({ user_id: uid, status: tr.from }, "-started_at").catch(() => []);
+    const sessions = await base44.entities.DriverSession.filter({ user_id: uid, status: tr.from }, "-started_at", 1).catch(() => []);
     const active = sessions?.[0];
     if (active?.id) {
       await base44.entities.DriverSession.update(active.id, { status: tr.to, [tr.at]: new Date().toISOString() }).catch(() => {});
@@ -169,6 +199,11 @@ function extractWakeCommand(raw) {
 // Tap the orb to talk, or enable "Always Listening" for wake-word ("Hey LOKIN") activation.
 export default function GlobalVoiceAssistant({ open: controlledOpen, onOpenChange, drivingMode = false }) {
   const navigate = useNavigate();
+  // Shared single-fetch sources for earnings + prefs (one app-level fetch).
+  const { prefs: sharedPrefs } = useDriverPrefs();
+  const { earnings: sharedEarnings } = useEarnings();
+  const sharedStateRef = useRef({ sharedPrefs, sharedEarnings });
+  sharedStateRef.current = { sharedPrefs, sharedEarnings };
   const [uncontrolledOpen, setUncontrolledOpen] = useState(false);
   const open = controlledOpen !== undefined ? controlledOpen : uncontrolledOpen;
   const setOpen = onOpenChange || setUncontrolledOpen;
@@ -254,6 +289,29 @@ export default function GlobalVoiceAssistant({ open: controlledOpen, onOpenChang
       persistSessionAction(sessionAction.kind);
       return;
     }
+    if (matchSessionEarningsReadout(command)) {
+      try {
+        const today = new Date().toISOString().slice(0, 10);
+        const rows = sharedStateRef.current.sharedEarnings;
+        const todays = rows.filter((e) => e.date === today);
+        const gross = todays.reduce((s, e) => s + (e.amount || 0), 0);
+        const trips = todays.reduce((s, e) => s + (e.trips || 0), 0);
+        let msg;
+        if (!todays.length) {
+          msg = "No earnings logged yet today.";
+        } else {
+          msg = `You're at $${gross.toFixed(2)} today` + (trips ? ` across ${trips} trip${trips === 1 ? "" : "s"}` : "") + ".";
+        }
+        speak(msg);
+        setReply(msg);
+      } catch {
+        const msg = "I couldn't read your earnings right now. Try again in a moment.";
+        speak(msg);
+        setReply(msg);
+      }
+      setBusy(false);
+      return;
+    }
     const music = matchMusic(command);
     if (music) {
       window.dispatchEvent(new CustomEvent("lokin:music", { detail: { action: music.action } }));
@@ -295,8 +353,14 @@ export default function GlobalVoiceAssistant({ open: controlledOpen, onOpenChang
         const detail = { handled: false, source: "voice" };
         window.dispatchEvent(new CustomEvent(nav.event, { detail }));
         if (detail.handled) {
-          speak(nav.label);
-          setReply(nav.label);
+          // An empty label means the consuming surface spoke the real report
+          // itself (e.g. the live traffic readout) — don't double-speak.
+          if (nav.label) {
+            speak(nav.label);
+            setReply(nav.label);
+          } else {
+            setReply("Report read out on your route audio.");
+          }
         } else if (nav.fallbackLabel !== undefined) {
           speak(nav.fallbackLabel);
           setReply(nav.fallbackLabel);
@@ -314,13 +378,10 @@ export default function GlobalVoiceAssistant({ open: controlledOpen, onOpenChang
       return;
     }
     try {
-      const [earnings, prefsList] = await Promise.all([
-        base44.entities.Earning.filter({}),
-        base44.entities.DriverPreference.filter({}),
-      ]);
+      const { sharedPrefs: prefsRow, sharedEarnings: earningsRows } = sharedStateRef.current;
       const today = new Date().toISOString().slice(0, 10);
-      const todayEarnings = earnings.filter((e) => e.date === today).reduce((s, e) => s + (e.amount || 0), 0);
-      const p = prefsList[0] || {};
+      const todayEarnings = earningsRows.filter((e) => e.date === today).reduce((s, e) => s + (e.amount || 0), 0);
+      const p = prefsRow || {};
       const now = new Date();
       const dayNames = ["Sunday","Monday","Tuesday","Wednesday","Thursday","Friday","Saturday"];
       const history = (transcriptHistoryRef.current || []).slice(-6).map((h) => `${h.role}: ${h.text}`).join("\n");
@@ -578,7 +639,14 @@ export default function GlobalVoiceAssistant({ open: controlledOpen, onOpenChang
     wake.lang = "en-US";
     wake.onresult = (e) => {
       for (let i = e.resultIndex; i < e.results.length; i++) {
-        const heard = e.results?.[i]?.[0]?.transcript || "";
+        const result = e.results?.[i];
+        // Driving-mode noise gate: interim transcripts flicker on road/engine
+        // noise, so only finalized results are considered — and a finalized
+        // result the engine itself scored as low-confidence is ignored too.
+        if (drivingMode && !result?.isFinal) continue;
+        const confidence = Number(result?.[0]?.confidence || 0);
+        if (drivingMode && confidence > 0 && confidence < 0.5) continue;
+        const heard = result?.[0]?.transcript || "";
         const wakeCommand = extractWakeCommand(heard);
         if (!wakeCommand.matched) continue;
         const now = Date.now();
@@ -687,6 +755,21 @@ const VOICE_CSS = `
   width: 100%; height: auto; aspect-ratio: 1170 / 242;
   display: block; object-fit: contain;
 }
+.lokinvoice-reskin .reference-header .header-back-button {
+  position: absolute; z-index: 2;
+  left: max(8px, env(safe-area-inset-left)); top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex; align-items: center; gap: 2px;
+  padding: 6px 10px 6px 4px; border: 0; border-radius: 999px;
+  background: rgba(0,0,0,.5); cursor: pointer;
+  text-shadow: 0 1px 3px #000;
+  -webkit-backdrop-filter: blur(4px); backdrop-filter: blur(4px);
+}
+.lokinvoice-reskin .reference-header .header-back-button:hover,
+.lokinvoice-reskin .reference-header .header-back-button:focus-visible {
+  background: rgba(0,0,0,.72); outline: 2px solid #b9ff82; outline-offset: 2px;
+}
+.lokinvoice-reskin .reference-header .header-back-button:active { transform: translateY(-50%) scale(.97); }
 .lokinvoice-reskin .reference-header .header-full-ai-hitbox {
   position: absolute; z-index: 2; left: 72.1%; top: 35.8%;
   width: 25.8%; height: 42.5%; border: 0; border-radius: 999px;
@@ -913,6 +996,15 @@ const VOICE_CSS = `
                   <div className="app-shell">
                     <header className="app-header reference-header">
                       <img src={HEADER_URL} alt="LOKIN Voice — Unlock Your Potential" draggable="false" />
+                      <button
+                        type="button"
+                        className="header-back-button"
+                        aria-label="Close LOKIN Voice"
+                        onClick={() => setOpen(false)}
+                      >
+                        <ChevronLeft className="h-5 w-5 text-primary" />
+                        <span className="text-sm font-medium text-white/80">Back</span>
+                      </button>
                       <button
                         className="header-full-ai-hitbox"
                         type="button"
