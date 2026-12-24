@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AlertTriangle, ArrowLeft, ArrowRight, ArrowUp, ArrowUpLeft, ArrowUpRight, ChevronDown, ChevronUp, CircleCheck, CircleDot, CornerUpLeft, CornerUpRight, Flag, Fuel, Lock, MapPin, Merge, Mic, Move, Navigation, PackageSearch, Pause, Power, Radar, RefreshCw, RotateCw, Route as RouteIcon, Satellite, Search, Split, Undo2, Volume2, VolumeX } from "lucide-react";
+import { AlertTriangle, Brain, ChevronDown, ChevronUp, CircleCheck, Fuel, Lock, MapPin, Mic, Move, Navigation, PackageSearch, Pause, Power, Radar, RefreshCw, Route as RouteIcon, Satellite, Search, Volume2, VolumeX } from "lucide-react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import SatelliteRoutePreview from "@/components/SatelliteRoutePreview";
 import RoadMatchedMap from "@/components/RoadMatchedMap";
@@ -9,6 +9,7 @@ import { speakGuidance, unlockVoiceAudio } from "@/lib/lokinVoicePipeline";
 import VoicePicker from "@/components/VoicePicker";
 import { base44 } from "@/api/base44Client";
 import { guardedInvoke } from "@/lib/creditGuardian";
+import { askTwoBrain } from "@/lib/lokinBrain";
 import useLokinNavigation from "@/hooks/useLokinNavigation";
 import useFuelDeals, { netPrice as fuelNetPrice } from "@/hooks/useFuelDeals";
 import { dispatchLokinCommand, LOKIN_COMMANDS } from "@/lib/lokinCommandBus";
@@ -34,6 +35,7 @@ export default function AiGps() {
   const mapSectionRef = useRef(null);
   const [stops, setStops] = useState([]);
   const [routeLoadError, setRouteLoadError] = useState("");
+  const [gpsBrain, setGpsBrain] = useState(null); // null | { loading } | { text, score } | { error }
   const [loadingStops, setLoadingStops] = useState(true);
   const [voiceGuidance, setVoiceGuidance] = useState(true);
   // Guidance-audio health: gateway TTS is the only voice that works inside
@@ -206,6 +208,47 @@ export default function AiGps() {
       setRouteLoadError(e?.message || "Could not load the optimized delivery route.");
     } finally {
       setLoadingStops(false);
+    }
+  }
+
+  // GPS Brain check (two-brain mode "gps"): an explicit, driver-tapped
+  // intelligence pass over the REAL optimized stop sequence — never fired
+  // automatically, never touches routing or the map. Brain 1 drafts the
+  // stop plan from the actual sequence; Brain 2 safety-checks it. Only
+  // numbers that exist (stop order, live route totals) are sent as context.
+  async function runGpsBrainCheck() {
+    if (gpsBrain?.loading || !stops.length) return;
+    setGpsBrain({ loading: true });
+    try {
+      const orderedStops = stops
+        .map((s) => String(s.dropoff_address || "").trim())
+        .filter(Boolean)
+        .slice(0, 12)
+        .join(" | ")
+        .slice(0, 480);
+      const context = {
+        stopCount: stops.length,
+        orderedStops,
+        navStatus: nav.status || "planning",
+      };
+      if (nav.route) {
+        context.routeDistanceMi = Number((Number(nav.route.distance_m || 0) / 1609.344).toFixed(1));
+        context.routeDurationMin = Math.round(Number(nav.route.duration_s || 0) / 60);
+      }
+      const res = await askTwoBrain({
+        mode: "gps",
+        message: "Review this delivery stop sequence. Give me the run plan: stop order logic, the one thing to watch for, and my first instruction. Use only the numbers in context.",
+        context,
+      });
+      const d = res.data || {};
+      if (d.error) throw new Error(d.error);
+      setGpsBrain({ text: d.answer || "The GPS Brain came back empty on that one.", score: d.checker?.score ?? null });
+    } catch (e) {
+      if (e?.code === "LOKIN_AI_CONSENT_REQUIRED") {
+        setGpsBrain({ error: "AI processing permission is off. Turn it on in Ask LOKIN to use the GPS Brain check." });
+      } else {
+        setGpsBrain({ error: e?.message || "The GPS Brain check did not complete. Try again in a moment." });
+      }
     }
   }
 
@@ -455,6 +498,32 @@ export default function AiGps() {
             <button type="button" onClick={loadDeliveryRoute} disabled={loadingStops} className="inline-flex items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-black disabled:opacity-50"><RouteIcon className="h-3.5 w-3.5" /> {loadingStops ? "Loading route…" : "Load delivery route"}</button>
             <Link to="/route" className="inline-flex items-center gap-2 rounded-xl border border-primary/30 px-4 py-2.5 text-xs font-bold text-primary"><MapPin className="h-3.5 w-3.5" /> Route Optimizer</Link>
           </div>
+        </div>
+      )}
+
+      {stops.length > 0 && !locked && (
+        <div className="rounded-3xl border border-primary/25 bg-black/80 p-4 backdrop-blur-xl">
+          <div className="flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="lokin-kicker lokin-kicker-cyan">GPS BRAIN · TWO-BRAIN CHECK</div>
+              <div className="mt-1 text-sm font-bold text-white">Two brains review this stop sequence</div>
+              <div className="mt-0.5 text-[11px] text-white/45">Brain 1 drafts the run plan from your real stops. Brain 2 safety-checks it before you roll.</div>
+            </div>
+            <button type="button" onClick={runGpsBrainCheck} disabled={!!gpsBrain?.loading} className="inline-flex shrink-0 items-center gap-2 rounded-xl bg-primary px-4 py-2.5 text-xs font-bold text-black disabled:opacity-50">
+              <Brain className="h-3.5 w-3.5" /> {gpsBrain?.loading ? "Checking…" : "Run check"}
+            </button>
+          </div>
+          {gpsBrain?.text && (
+            <div className="mt-3 border-t border-white/10 pt-3">
+              <p className="text-sm leading-relaxed text-white/85">{gpsBrain.text}</p>
+              <div className="mt-2 text-[10px] tracking-[0.14em] text-white/40">
+                CHECKED BY BRAIN 2{gpsBrain.score != null ? ` · ${Math.round(gpsBrain.score * 100)}%` : ""}
+              </div>
+            </div>
+          )}
+          {gpsBrain?.error && (
+            <div className="mt-3 border-t border-white/10 pt-3 text-sm text-red-300">{gpsBrain.error}</div>
+          )}
         </div>
       )}
 

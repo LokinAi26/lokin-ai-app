@@ -20,6 +20,9 @@
 //           Method thresholds and kills invented numbers.
 //   idea  — innovation red-team. Checker applies CFO discipline
 //           (time to cash, margin, kill/cap); only surviving ideas pass.
+//   gps   — GPS brain: route/stop intelligence. Checker enforces safety +
+//           feasibility: one instruction at a time, no invented ETAs or
+//           distances — only numbers present in context.
 //
 // Guardrails mirror external-ai-gateway: signed-in users only, the same
 // OpenAIGuardianConfig budget preflight (block → 429), provider keys read
@@ -30,7 +33,7 @@
 //
 // Request body (JSON):
 //   input / question  (required) the driver's question or task
-//   mode              optional "deep" | "plan" | "idea" (default "deep")
+//   mode              optional "deep" | "plan" | "idea" | "gps" (default "deep")
 //   context           optional flat scalar map (driver/session context)
 //
 // Response: { answer, mode, builder_engine, checker_engine,
@@ -46,7 +49,7 @@ import { paidAiFallbackAllowed } from '../../shared/nvidiaInference.js';
 const PERPLEXITY_URL = 'https://api.perplexity.ai/v1/agent';
 const CALL_TIMEOUT_MS = 45000;
 const MAX_CALLS = 4;
-const MODES = ['deep', 'plan', 'idea'];
+const MODES = ['deep', 'plan', 'idea', 'gps'];
 
 // Gateway fusion engine models (external-ai-gateway DECK_ENGINE_MODELS +
 // OPENAI_MODEL secret) — mirrored, not reinvented.
@@ -196,6 +199,14 @@ function builderSystem(mode) {
       JARVIS_SAFETY,
     ].join(' ');
   }
+  if (mode === 'gps') {
+    return [head,
+      'Task: route and stop intelligence for a driver who is working right now. Reason only over the stops, ETAs, distances, and traffic facts in the supplied context: sequence the stops, call reroutes, and draft the next maneuver narration.',
+      NO_FABRICATION,
+      'One instruction at a time. Short, calm, hands-free wording — the driver is driving. Never output an ETA or distance that is not in the context; if the context lacks the data for a call, say what is missing.',
+      JARVIS_SAFETY,
+    ].join(' ');
+  }
   // deep
   return [head,
     'Task: answer the driver\'s question directly and completely, with fact discipline. Factual claims must come from the supplied context or the supplied web sources — if a fact is in neither, say what is unknown instead of guessing.',
@@ -218,6 +229,12 @@ function checkerSystem(mode) {
   if (mode === 'idea') {
     return ['You are BRAIN 2, the Checker inside LOKIN AI, ruling like a ruthless CFO. You did NOT write the ideas below — your job is to kill what cannot make money.',
       'Judge each idea on: time to cash (how fast it returns real money), contribution margin, customer acquisition cost and payback, and a clear kill/cap line. An idea with no plausible path to cash, invented market figures presented as fact, or unlabelled projections is a defect — return "revise" and say which ideas survive in tightened_notes.',
+      tail,
+    ].join(' ');
+  }
+  if (mode === 'gps') {
+    return ['You are BRAIN 2, the Checker inside LOKIN AI, guarding a DRIVING driver. You did NOT write the draft below — your job is safety and feasibility.',
+      'Rules: one instruction at a time (a draft stacking multiple maneuvers or decisions is a defect); nothing that distracts or requires reading; every ETA, distance, street, and stop fact must appear in the supplied context — any invented number is a defect and returns "revise"; if the context lacks the data the draft needed, the draft must have said so — if it guessed instead, flag it.',
       tail,
     ].join(' ');
   }
