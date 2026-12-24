@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, Send, Volume2, Radio, ThumbsUp, ThumbsDown, ChevronLeft, Globe } from "lucide-react";
+import { Mic, Send, Volume2, Radio, ThumbsUp, ThumbsDown, ChevronLeft, Globe, Brain } from "lucide-react";
 import SelectSheet from "@/components/ui/SelectSheet";
 import { useNavigate } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
@@ -7,7 +7,7 @@ import { useDriverPrefs } from "@/context/DriverPrefsContext";
 import { useEarnings } from "@/context/EarningsContext";
 import AiKeyboardBar from "@/components/AiKeyboardBar";
 import VoiceWaveform from "@/components/VoiceWaveform";
-import { askBrain } from "@/lib/lokinBrain";
+import { askBrain, askTwoBrain } from "@/lib/lokinBrain";
 import { setAiConsent, hasAiConsent } from "@/lib/aiConsent";
 import { speakLokin, TTS_VOICES, getTtsVoice, setTtsVoice, canRecordVoice, startVoiceRecording, transcribeVoiceBlob, unlockVoiceAudio } from "@/lib/lokinVoicePipeline";
 
@@ -171,7 +171,8 @@ const RESKIN_CSS = `
 .lokinai-reskin .research-sources .rs-label { font-size: 9px; letter-spacing: .14em; color: var(--cyan); }
 .lokinai-reskin .research-sources a { color: rgba(255,255,255,.72); font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
 .lokinai-reskin .research-sources a:hover { color: var(--green-hot); text-decoration: underline; }
-.lokinai-reskin .research-row { max-width: 820px; margin: 0 auto 10px; display: flex; }
+.lokinai-reskin .research-row { max-width: 820px; margin: 0 auto 10px; display: flex; gap: 8px; flex-wrap: wrap; }
+.lokinai-reskin .twobrain-line { margin-top: 8px; font-size: 9px; letter-spacing: .14em; color: rgba(255,255,255,.45); }
 .lokinai-reskin .research-toggle {
   display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
   border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px;
@@ -298,6 +299,7 @@ export default function LokinAI() {
   const [transcript, setTranscript] = useState("");
   const [busy, setBusy] = useState(false);
   const [research, setResearch] = useState(false);
+  const [deepThink, setDeepThink] = useState(false);
   const [log, setLog] = useState([]); // { role, text, draft }
   const [draft, setDraft] = useState(null);
   const recRef = useRef(null);
@@ -363,6 +365,35 @@ export default function LokinAI() {
       const today = new Date().toISOString().slice(0, 10);
       const todayEarnings = sharedEarnings.filter((e) => e.date === today).reduce((s, e) => s + (e.amount || 0), 0);
       const p = sharedPrefs || {};
+      // Deep think mode: the two-brain loop (two-brain function). Brain 1
+      // drafts, Brain 2 (opposite model) checks, one revision max. It has
+      // its own web grounding, so it is mutually exclusive with the Web
+      // research toggle. Consent is enforced by guardedInvoke — a missing
+      // consent throws LOKIN_AI_CONSENT_REQUIRED into the catch below.
+      if (deepThink) {
+        const res = await askTwoBrain({
+          mode: "deep",
+          message: command,
+          context: {
+            todayEarnings,
+            dailyGoal: p.daily_goal || 150,
+            netPerHour: p.min_per_hour || 22,
+            hoursWorked: 0,
+            platform: "mixed",
+          },
+        });
+        const d = res.data || {};
+        if (d.error) throw new Error(d.error);
+        const sources = Array.isArray(d.sources) ? d.sources : [];
+        setLog((l) => [...l, {
+          role: "lokin",
+          text: d.answer || "Deep think came back empty on that one.",
+          input: command, feedback: null,
+          twoBrain: d.checker ? { score: d.checker.score } : null,
+          ...(sources.length ? { research: true, sources } : {}),
+        }]);
+        return;
+      }
       // Jarvis fusion: Full AI chat goes to the Ask LOKIN brain
       // (multi-engine, same auth/consent/budget guardrails).
       const res = await askBrain({
@@ -550,6 +581,11 @@ export default function LokinAI() {
                         ))}
                       </div>
                     )}
+                    {m.twoBrain && (
+                      <div className="twobrain-line">
+                        CHECKED BY BRAIN 2{m.twoBrain.score != null ? ` · ${Math.round(m.twoBrain.score * 100)}%` : ""}
+                      </div>
+                    )}
                     {m.role === "lokin" && (
                       <div className="teach-row" aria-label="Response feedback">
                         <button
@@ -631,12 +667,22 @@ export default function LokinAI() {
             <button
               type="button"
               className={`research-toggle${research ? " on" : ""}`}
-              onClick={() => setResearch((r) => !r)}
+              onClick={() => { setResearch((r) => !r); setDeepThink(false); }}
               aria-pressed={research}
               title="Web research — Ask LOKIN searches the live web via Perplexity and answers with sources"
             >
               <Globe style={{ width: 14, height: 14 }} />
               Web research {research ? "on" : "off"}
+            </button>
+            <button
+              type="button"
+              className={`research-toggle${deepThink ? " on" : ""}`}
+              onClick={() => { setDeepThink((d) => !d); setResearch(false); }}
+              aria-pressed={deepThink}
+              title="Deep think — two brains: one drafts the answer, a second AI checks it before you see it"
+            >
+              <Brain style={{ width: 14, height: 14 }} />
+              Deep think {deepThink ? "on" : "off"}
             </button>
           </div>
 
