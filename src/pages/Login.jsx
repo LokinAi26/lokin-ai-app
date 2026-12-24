@@ -8,6 +8,7 @@ import { useNavigate } from "react-router-dom";
 import AuthLayout from "@/components/AuthLayout";
 import GoogleIcon from "@/components/GoogleIcon";
 import FacebookIcon from "@/components/FacebookIcon";
+import MicrosoftIcon from "@/components/MicrosoftIcon";
 import AppleSignInButton from "@/components/AppleSignInButton";
 import MfaFlow from "@/components/MfaFlow";
 import { MfaScreen } from "@/components/MfaParts";
@@ -54,6 +55,10 @@ export default function Login() {
 
   const handleFacebook = () => {
     signInWithProvider("facebook", returnTo);
+  };
+
+  const handleMicrosoft = () => {
+    signInWithProvider("microsoft", returnTo);
   };
 
   if (mfaChallenge) {
@@ -105,6 +110,14 @@ export default function Login() {
       >
         <FacebookIcon className="w-5 h-5 mr-2" />
         Continue with Facebook
+      </Button>
+      <Button
+        variant="outline"
+        className="w-full h-12 text-sm font-medium mb-6"
+        onClick={handleMicrosoft}
+      >
+        <MicrosoftIcon className="w-5 h-5 mr-2" />
+        Continue with Microsoft
       </Button>
 
       <div className="relative mb-6">
