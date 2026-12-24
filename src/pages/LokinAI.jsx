@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Mic, Send, Volume2, Radio, ThumbsUp, ThumbsDown, ChevronLeft } from "lucide-react";
+import { Mic, Send, Volume2, Radio, ThumbsUp, ThumbsDown, ChevronLeft, Globe } from "lucide-react";
 import SelectSheet from "@/components/ui/SelectSheet";
 import { useNavigate } from "react-router-dom";
 import { base44 } from "@/api/base44Client";
@@ -8,7 +8,7 @@ import { useEarnings } from "@/context/EarningsContext";
 import AiKeyboardBar from "@/components/AiKeyboardBar";
 import VoiceWaveform from "@/components/VoiceWaveform";
 import { askBrain } from "@/lib/lokinBrain";
-import { setAiConsent } from "@/lib/aiConsent";
+import { setAiConsent, hasAiConsent } from "@/lib/aiConsent";
 import { speakLokin, TTS_VOICES, getTtsVoice, setTtsVoice, canRecordVoice, startVoiceRecording, transcribeVoiceBlob, unlockVoiceAudio } from "@/lib/lokinVoicePipeline";
 
 const QUICK = [
@@ -167,6 +167,17 @@ const RESKIN_CSS = `
 .lokinai-reskin .teach-row button.active-good { color: var(--green); }
 .lokinai-reskin .teach-row button.active-bad { color: var(--red); }
 .lokinai-reskin .learned-tag { font-size: 9px; color: rgba(255,255,255,.5); letter-spacing: .08em; }
+.lokinai-reskin .research-sources { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; display: grid; gap: 5px; }
+.lokinai-reskin .research-sources .rs-label { font-size: 9px; letter-spacing: .14em; color: var(--cyan); }
+.lokinai-reskin .research-sources a { color: rgba(255,255,255,.72); font-size: 12px; text-decoration: none; overflow-wrap: anywhere; }
+.lokinai-reskin .research-sources a:hover { color: var(--green-hot); text-decoration: underline; }
+.lokinai-reskin .research-row { max-width: 820px; margin: 0 auto 10px; display: flex; }
+.lokinai-reskin .research-toggle {
+  display: inline-flex; align-items: center; gap: 7px; cursor: pointer;
+  border: 1px solid var(--line); border-radius: 999px; padding: 7px 13px;
+  background: transparent; color: rgba(255,255,255,.55); font-size: 12px; letter-spacing: .04em;
+}
+.lokinai-reskin .research-toggle.on { border-color: var(--green); color: var(--green); }
 .lokinai-reskin .status-line {
   display: flex; align-items: center; gap: 8px;
   padding: 2px 4px; color: var(--cyan); font-size: 12px;
@@ -286,6 +297,7 @@ export default function LokinAI() {
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState("");
   const [busy, setBusy] = useState(false);
+  const [research, setResearch] = useState(false);
   const [log, setLog] = useState([]); // { role, text, draft }
   const [draft, setDraft] = useState(null);
   const recRef = useRef(null);
@@ -325,6 +337,27 @@ export default function LokinAI() {
     setLog((l) => [...l, { role: "you", text: command }]);
     setTranscript("");
     try {
+      // Web research mode: the question goes to the Perplexity Agent API
+      // (perplexity-agent function) and comes back with live sources. Same
+      // AI-processing consent gate as the brain path.
+      if (research) {
+        if (!hasAiConsent()) {
+          setPendingAiCommand(command);
+          setConsentRequired(true);
+          setLog((l) => [...l, { role: "lokin", text: "Web research sends your question to Perplexity to search the web. LOKIN needs your AI-processing permission first." }]);
+          return;
+        }
+        const res = await base44.functions.invoke("perplexity-agent", { input: command, effort: "medium" });
+        const d = res.data || {};
+        if (d.error) throw new Error(d.error);
+        const sources = (Array.isArray(d.sources) && d.sources.length ? d.sources : d.citations) || [];
+        setLog((l) => [...l, {
+          role: "lokin",
+          text: d.answer || "Web research came back empty on that one.",
+          input: command, feedback: null, research: true, sources,
+        }]);
+        return;
+      }
       // Gather lightweight context from the shared earnings + prefs state
       // (single app-level fetch — no per-request GETs).
       const today = new Date().toISOString().slice(0, 10);
@@ -509,6 +542,14 @@ export default function LokinAI() {
                   <div className="bubble-label">{m.role === "you" ? "YOU" : "LOKIN"}</div>
                   <div>
                     <p className="bubble-copy">{m.text}</p>
+                    {m.research && m.sources && m.sources.length > 0 && (
+                      <div className="research-sources">
+                        <span className="rs-label">WEB RESEARCH &middot; SOURCES</span>
+                        {m.sources.slice(0, 5).map((s, si) => (
+                          <a key={si} href={s.url} target="_blank" rel="noreferrer">{s.title || s.url}</a>
+                        ))}
+                      </div>
+                    )}
                     {m.role === "lokin" && (
                       <div className="teach-row" aria-label="Response feedback">
                         <button
@@ -565,7 +606,7 @@ export default function LokinAI() {
               <section className="consent-card" aria-label="AI processing consent">
                 <div className="consent-title">Allow AI processing?</div>
                 <div className="consent-copy">
-                  LOKIN will securely send your request and the limited context needed to answer it to OpenAI, LOKIN&apos;s AI provider. You can keep using non-AI navigation and app controls without allowing this, and you can change your choice any time in Settings.
+                  LOKIN will securely send your request and the limited context needed to answer it to LOKIN&apos;s configured AI providers. You can keep using non-AI navigation and app controls without allowing this, and you can change your choice any time in Settings.
                 </div>
                 <div className="consent-actions">
                   <button type="button" className="subtle-button" onClick={declineAiProcessing}>Not Now</button>
@@ -585,6 +626,19 @@ export default function LokinAI() {
               ))}
             </div>
           </section>
+
+          <div className="research-row">
+            <button
+              type="button"
+              className={`research-toggle${research ? " on" : ""}`}
+              onClick={() => setResearch((r) => !r)}
+              aria-pressed={research}
+              title="Web research — Ask LOKIN searches the live web via Perplexity and answers with sources"
+            >
+              <Globe style={{ width: 14, height: 14 }} />
+              Web research {research ? "on" : "off"}
+            </button>
+          </div>
 
           <form
             className="composer"
