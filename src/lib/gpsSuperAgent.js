@@ -77,6 +77,10 @@ class GPSSuperAgent {
 
   // -- Monitoring ------------------------------------------------------------
   startMonitoring() {
+    // Re-probe on every entry (e.g. each Command Center open), even when
+    // monitoring is already running: a permission granted mid-session must
+    // show on the tile without an app restart.
+    this.probeWebPermission();
     if (this.monitoring || typeof window === "undefined") return;
     this.monitoring = true;
     try {
@@ -104,7 +108,6 @@ class GPSSuperAgent {
       // Monitoring must never throw into the host page.
     }
     this.pollBattery();
-    this.probeWebPermission();
     // Re-probe when the app comes back: the user may have changed the
     // location permission in iOS Settings while backgrounded.
     if (typeof document !== "undefined" && !this._permVisHandler) {
@@ -144,6 +147,15 @@ class GPSSuperAgent {
   // sees the same pipeline without owning a watcher.
   ingest(sample) {
     if (!sample || !Number.isFinite(Number(sample.latitude))) return;
+    // A live fix outranks the permission probe: samples cannot arrive
+    // without access, so on the web engine a flowing fix upgrades a latched
+    // "denied"/"prompt" readout to "granted" — the tile must never show
+    // DENIED next to a live signal. Native authorization reporting is owned
+    // by the bridge and is never overridden here.
+    if (!nativeLocationAvailable()
+      && (this.authorization === "denied" || this.authorization === "prompt")) {
+      this.authorization = "granted";
+    }
     this.samples.push({ ...sample, ingested_at: now() });
     if (this.samples.length > MAX_SAMPLES) {
       this.samples.splice(0, this.samples.length - MAX_SAMPLES);
@@ -155,18 +167,19 @@ class GPSSuperAgent {
   // Web fallback for the permission readout: the native bridge only reports
   // authorization inside the native wrapper, so on the web engine the
   // permission tile would otherwise stay blank forever. Never overrides a
-  // real native status.
+  // real native status, and never downgrades a "granted" established by an
+  // earlier probe or by a live fix (see ingest).
   async probeWebPermission() {
     try {
+      if (nativeLocationAvailable()) return;
       const nav = typeof navigator !== "undefined" ? navigator : null;
       if (!nav?.permissions?.query) return;
       const p = await nav.permissions.query({ name: "geolocation" });
       const state = p?.state;
       const known = state === "granted" || state === "denied" || state === "prompt";
-      const currentKnown = this.authorization === "granted"
-        || this.authorization === "denied"
-        || this.authorization === "prompt";
-      if (known && !currentKnown) {
+      if (!known) return;
+      if (this.authorization === "granted") return;
+      if (this.authorization !== state) {
         this.authorization = state;
         this.emitHealth();
       }
