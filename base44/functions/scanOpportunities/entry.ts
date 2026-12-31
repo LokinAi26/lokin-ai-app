@@ -189,7 +189,7 @@ async function recheck(base44: any) {
  const inbox = base44.asServiceRole.entities.OpportunityDiscoveryCandidate;
  const writer = base44.asServiceRole.actors.OpportunityWriter("canonical");
  let processed=0, created=0, renewed=0, failed=0, unverified=0;
- const pending = await inbox.filter({status:"pending",$or:[{next_attempt_at:{$exists:false}},{next_attempt_at:{$lte:new Date().toISOString()}}]}, "created_date", 8);
+ const pending = await inbox.filter({status:"pending",$or:[{next_attempt_at:null},{next_attempt_at:{$exists:false}},{next_attempt_at:{$lte:new Date().toISOString()}}]}, "created_date", 8);
  for (const row of pending) {
    try {
     const verified = await verifyOpportunity(row.candidate, [...JOB_CATEGORIES,...FIELD_CATEGORIES]);
@@ -206,7 +206,7 @@ async function recheck(base44: any) {
    } catch(e) { failed++; console.warn("Candidate sync failed",String(e?.message || "unknown")); }
  }
  const now = Date.now();
- const due = await entity.filter({live_status:"live",verified_at:{$gte:new Date(now-24*3600000).toISOString(),$lte:new Date(now-2*3600000).toISOString()},$or:[{last_recheck_at:{$exists:false}},{last_recheck_at:{$lte:new Date(now-2*3600000).toISOString()}}]}, "last_recheck_at", 30);
+ const due = await entity.filter({live_status:"live",verified_at:{$gte:new Date(now-24*3600000).toISOString(),$lte:new Date(now-2*3600000).toISOString()},$or:[{last_recheck_at:null},{last_recheck_at:{$exists:false}},{last_recheck_at:{$lte:new Date(now-2*3600000).toISOString()}}]}, "last_recheck_at", 30);
  for(let i=0;i<due.length;i+=5) {
    const batch=due.slice(i,i+5);
    await Promise.all(batch.map(async row=>{
