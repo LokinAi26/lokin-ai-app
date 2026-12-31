@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { CheckCircle2, ChevronRight, Link2, Loader2, LockKeyhole, MapPin, Mic, Sparkles, Target, UserCircle2 } from "lucide-react";
 import { motion } from "framer-motion";
-import { base44 } from "@/api/base44Client";
 import { useAuth } from "@/lib/AuthContext";
 import { loadDriverPrefs } from "@/context/DriverPrefsContext";
 import { LokinGlyph } from "@/components/Brand";
