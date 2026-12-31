@@ -22,7 +22,7 @@ export default class OpportunityWriter extends Actor {
    const rows = await entity.filter({$or:[{canonical_key:key},{canonical_apply_key:applyKey || key},{canonical_source_key:sourceKey},{source_url:record.source_url},{apply_url:record.apply_url}]}, "created_date", 50);
    const existing = Array.isArray(rows) ? rows : rows.items || [];
    // Older listings can lack the key; preserve the earliest exact source match.
-   const match = existing.find(r => candidateKey(r) === key || r.canonical_key === key || (applyKey && canonicalOpportunityUrl(r.apply_url) === applyKey));
+   const match = existing.find(r => candidateKey(r) === key || r.canonical_key === key || (applyKey && (canonicalOpportunityUrl(r.apply_url) === applyKey || r.canonical_apply_key === applyKey)) || (sourceKey && (canonicalOpportunityUrl(r.source_url) === sourceKey || r.canonical_source_key === sourceKey)));
    if (match) {
      const updated = await entity.update(match.id,{...record,canonical_key:key,canonical_apply_key:applyKey,canonical_source_key:sourceKey,is_new:false});
      return {id:updated?.id || match.id, created:false};

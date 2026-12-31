@@ -31,7 +31,7 @@ export function candidateKey(record) {
 }
 export function contextualEvidence(html, title, locality = "") {
  const plain = String(html).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi," ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi," ").replace(/<(nav|footer|header)\b[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<[^>]*>/g," ").replace(/&(?:nbsp|amp|quot);/gi," ").toLowerCase().replace(/\s+/g," ");
- if (/this (job|position|listing|opportunity) (is |has been )?(no longer available|closed|filled|expired)|applications? (are|is) (now )?closed|(?:job|position) not found/.test(plain)) return false;
+ if (/this (job(?: posting)?|position|listing|opportunity|posting) (is |has been |has )?(no longer available|closed|filled|expired)|applications? (are|is) (now )?closed|no longer accepting applications|posting has expired|(?:job|position) not found/.test(plain)) return false;
  const words = String(title || "").toLowerCase().match(/[a-z0-9]{4,}/g) || [];
  const cleanTitle = String(title || "").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
  const cleanPlain = plain.replace(/[^a-z0-9]+/g," ");
@@ -49,4 +49,16 @@ export function isSpecificSource(value) {
  const path=u.pathname.toLowerCase();
  if (/(?:^|\/)(?:signup|register|login|search|mystery-shopping|categories|locations)(?:\/|$)/.test(path)) return false;
  return u.searchParams.has("jobId") || /(?:\d{3,}|[a-f0-9]{8}-[a-f0-9]{4}|\/(?:job|jobs|posting|postings|study|studies|paid-studies)\/[^/]+\/[^/]+)/i.test(path) || (u.hostname === "jobs.lever.co" && u.pathname.split("/").filter(Boolean).length >= 2);
+}
+
+// Distinct apply URLs must be linked directly from the verified listing.
+export function listingLinksTo(html, source, apply) {
+ const target = canonicalOpportunityUrl(apply);
+ if (!target) return false;
+ if (canonicalOpportunityUrl(source) === target) return true;
+ const body = String(html || "").replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi," ").replace(/<(nav|footer|header)\b[^>]*>[\s\S]*?<\/\1>/gi," ");
+ for (const m of body.matchAll(/<a\b[^>]*\bhref\s*=\s*["']([^"']+)["']/gi)) {
+  try { if (canonicalOpportunityUrl(new URL(m[1].replace(/&amp;/gi,"&"), source).toString()) === target) return true; } catch {}
+ }
+ return false;
 }

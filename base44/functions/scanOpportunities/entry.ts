@@ -6,7 +6,7 @@ import { invokeLLMWithAdmission } from '../../shared/ecosystemAdmission.js';
 import { createClientFromRequest } from "npm:@base44/sdk@0.8.62";
 import { admitEcosystemOperation } from "../../shared/ecosystemAdmission.js";
 import { hasInternalJobKey } from "../../shared/internalJobKey.ts";
-import { safeOpportunityUrl, candidateKey, contextualEvidence, isSpecificSource } from "../../shared/opportunitySourcePolicy.js";
+import { safeOpportunityUrl, candidateKey, contextualEvidence, isSpecificSource, listingLinksTo } from "../../shared/opportunitySourcePolicy.js";
 
 const DEFAULT_REGION = "Hampton Roads, Virginia";
 const MAX_RESULTS = 30;
@@ -30,7 +30,7 @@ function categoriesFor(mode: string) {
   return JOB_CATEGORIES;
 }
 
-async function verifyReachableUrl(value: unknown, title: string, requireListing = false, locality = "", company = "", pay = "") {
+async function verifyReachableUrl(value: unknown, title: string, requireListing = false, locality = "", company = "", pay = "", apply = "") {
   const url = safeOpportunityUrl(value);
   if (!url) return null;
   const controller = new AbortController();
@@ -63,10 +63,10 @@ async function verifyReachableUrl(value: unknown, title: string, requireListing 
       const companyText = company.toLowerCase().trim();
       if (!companyText || !plain.includes(companyText)) return null;
       const payText=pay.toLowerCase().trim();
-      return { url, payVerified: Boolean(payText && plain.includes(payText)) };
+      return { url, payVerified: Boolean(payText && plain.includes(payText)), applicationLinked: listingLinksTo(text,url,apply), plain };
     } else { await response.body?.cancel(); }
     const finalUrl = safeOpportunityUrl(response.url || url);
-    return finalUrl ? {url:finalUrl,payVerified:false} : null;
+    return finalUrl ? {url:finalUrl,payVerified:false,applicationLinked:false,plain:""} : null;
   } catch {
     return null;
   } finally {
@@ -135,9 +135,10 @@ async function verifyOpportunity(o: any, allowed: string[]) {
 
   const [applyUrl, sourceUrl] = await Promise.all([
     verifyReachableUrl(o?.apply_url, title),
-    verifyReachableUrl(evidenceUrl, title, true, location, company, String(o?.pay || "")),
+    verifyReachableUrl(evidenceUrl, title, true, location, company, String(o?.pay || ""), String(o?.apply_url || "")),
   ]);
-  if (!applyUrl || !sourceUrl) return null;
+  if (!applyUrl || !sourceUrl || !sourceUrl.applicationLinked) return null;
+  const grounded = (v: unknown) => { const t=String(v || "").trim(); return t && sourceUrl.plain.includes(t.toLowerCase().replace(/\s+/g," ")) ? t : ""; };
 
   return {
     title,
@@ -149,18 +150,18 @@ async function verifyOpportunity(o: any, allowed: string[]) {
     pay_amount: sourceUrl.payVerified && o?.pay_basis === "hourly" && /^\$?\d+(?:\.\d+)?\s*(?:\/hr|\/hour|per hour)$/i.test(String(o?.pay||"").trim()) ? Number(String(o.pay).match(/\d+(?:\.\d+)?/)[0]) : 0,
     pay_source: "advertised",
     pay_basis: ["hourly", "per_delivery", "per_trip", "per_mile", "daily", "weekly", "salary", "per_task"].includes(o?.pay_basis) ? o.pay_basis : "hourly",
-    employment_type: String(o?.employment_type || "").trim(),
+    employment_type: grounded(o?.employment_type),
     schedule: ["flexible", "fixed_shifts", "on_demand", "part_time", "full_time"].includes(o?.schedule) ? o.schedule : "flexible",
     est_weekly_hours: 0,
     est_weekly_miles: 0,
-    vehicle_requirements: String(o?.vehicle_requirements || "").trim(),
-    qualifications: String(o?.qualifications || "").trim(),
+    vehicle_requirements: grounded(o?.vehicle_requirements),
+    qualifications: grounded(o?.qualifications),
     location: String(o?.location || "").trim(),
     apply_url: applyUrl.url,
     source: String(o?.source || company).trim(),
     source_url: sourceUrl.url,
-    posted_at: String(o?.posted_at || "").trim(),
-    notes: String(o?.notes || "").trim(),
+    posted_at: grounded(o?.posted_at),
+    notes: grounded(o?.notes),
   };
 }
 
