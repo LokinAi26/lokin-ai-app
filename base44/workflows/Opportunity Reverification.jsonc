@@ -1,0 +1,38 @@
+{
+  "name": "Opportunity Reverification",
+  "description": "Every two hours: process admin staged weekly scan candidates and recheck recently verified listings without AI discovery.",
+  "trigger": {
+    "condition": null,
+    "config": {
+      "trigger_type": "scheduled",
+      "cron_expression": "15 */2 * * *",
+      "timezone": "America/New_York"
+    }
+  },
+  "definition": {
+    "document": {
+      "dsl": "1.0.0",
+      "name": "opportunity_reverification",
+      "version": "1.0",
+      "namespace": "base44"
+    },
+    "do": [
+      {
+        "recheck": {
+          "call": "invoke_backend_function",
+          "with": {
+            "function_name": "scanOpportunities",
+            "args": {
+              "scheduled": true,
+              "mode": "recheck"
+            }
+          },
+          "then": "end",
+          "x-base44": {
+            "title": "Recheck and reconcile opportunities"
+          }
+        }
+      }
+    ]
+  }
+}

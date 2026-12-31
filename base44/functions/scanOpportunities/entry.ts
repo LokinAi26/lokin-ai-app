@@ -3,9 +3,10 @@ import { invokeLLMWithAdmission } from '../../shared/ecosystemAdmission.js';
 // Live-only discovery for driver jobs, mystery shopping, food review, product testing,
 // and paid field/research work. Results are persisted only after their public URLs
 // are reachable during the current scan. The UI separately enforces a freshness TTL.
-import { createClientFromRequest } from "npm:@base44/sdk@0.8.40";
+import { createClientFromRequest } from "npm:@base44/sdk@0.8.62";
 import { admitEcosystemOperation } from "../../shared/ecosystemAdmission.js";
 import { hasInternalJobKey } from "../../shared/internalJobKey.ts";
+import { safeOpportunityUrl, candidateKey, contextualEvidence, isSpecificSource } from "../../shared/opportunitySourcePolicy.js";
 
 const DEFAULT_REGION = "Hampton Roads, Virginia";
 const MAX_RESULTS = 30;
@@ -29,19 +30,8 @@ function categoriesFor(mode: string) {
   return JOB_CATEGORIES;
 }
 
-function safeHttpUrl(value: unknown) {
-  try {
-    const url = new URL(String(value || "").trim());
-    const host = url.hostname.toLowerCase();
-    if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") || !host.includes(".") || /^([0-9]|\[)/.test(host) || /(?:^|\.)(?:localhost|local|internal|test|invalid|example|lan|home|onion)$/.test(host)) return "";
-    return url.toString();
-  } catch {
-    return "";
-  }
-}
-
-async function verifyReachableUrl(value: unknown, title: string, requireListing = false) {
-  const url = safeHttpUrl(value);
+async function verifyReachableUrl(value: unknown, title: string, requireListing = false, locality = "") {
+  const url = safeOpportunityUrl(value);
   if (!url) return null;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 9000);
@@ -68,13 +58,10 @@ async function verifyReachableUrl(value: unknown, title: string, requireListing 
           text += decoder.decode(value, { stream: true });
         }
       } finally { await reader.cancel().catch(() => {}); }
-      const plain = text.replace(/<[^>]*>/g, " ").toLowerCase();
-      if (/this (job|position|listing|opportunity) (is |has been )?(no longer available|closed|filled|expired)|applications? (are|is) (now )?closed/.test(plain)) return null;
-      const words = title.toLowerCase().match(/[a-z0-9]{4,}/g) || [];
-      if (!words.length || words.filter(word => plain.includes(word)).length < Math.max(1, Math.ceil(words.length * 0.65))) return null;
+      if (!contextualEvidence(text, title, locality)) return null;
     } else { await response.body?.cancel(); }
-    const finalUrl = safeHttpUrl(response.url || url);
-    return finalUrl || url;
+    const finalUrl = safeOpportunityUrl(response.url || url);
+    return finalUrl || null;
   } catch {
     return null;
   } finally {
@@ -133,12 +120,12 @@ async function verifyOpportunity(o: any, allowed: string[]) {
   const title = String(o?.title || "").trim();
   const company = String(o?.company || "").trim();
   const category = allowed.includes(String(o?.category)) ? String(o.category) : "";
-  if (!title || !company || !category) return null;
+  if (!title || !company || !category || !isSpecificSource(o?.source_url)) return null;
   if (JOB_CATEGORIES.includes(category) && !LOCALITY.test(String(o?.location || ""))) return null;
 
   const [applyUrl, sourceUrl] = await Promise.all([
     verifyReachableUrl(o?.apply_url, title),
-    verifyReachableUrl(o?.source_url, title, true),
+    verifyReachableUrl(o?.source_url, title, true, JOB_CATEGORIES.includes(category) ? String(o?.location || "") : ""),
   ]);
   if (!applyUrl || !sourceUrl) return null;
 
@@ -176,11 +163,54 @@ async function verifyInBatches(opps: any[], allowed: string[]) {
   }
   const seen = new Set<string>();
   return out.filter((o) => {
-    const key = String(o.apply_url).toLowerCase();
-    if (seen.has(key)) return false;
+    const key = candidateKey(o);
+    if (!key || seen.has(key)) return false;
     seen.add(key);
     return true;
   });
+}
+
+function stamp(record: any) {
+ const now = new Date(); const iso = now.toISOString();
+ return {...record, scan_date:iso.slice(0,10),region:DEFAULT_REGION,verified_at:iso,retrieved_at:iso,expires_at:new Date(now.getTime()+FRESHNESS_MS).toISOString(),live_status:"live",verification_method:"source_content_and_application_link",is_new:true};
+}
+async function recheck(base44: any) {
+ const entity = base44.asServiceRole.entities.OpportunityScan;
+ const inbox = base44.asServiceRole.entities.OpportunityDiscoveryCandidate;
+ const writer = base44.asServiceRole.actors.OpportunityWriter("canonical");
+ let processed=0, created=0, renewed=0, failed=0, unverified=0;
+ const pending = await inbox.filter({status:"pending"}, "created_date", 12);
+ for (const row of pending) {
+   try {
+    const verified = await verifyOpportunity(row.candidate, [...JOB_CATEGORIES,...FIELD_CATEGORIES]);
+    if (!verified) {
+     await inbox.update(row.id,{status:"unverified",reason:"Source unapproved, unavailable, closed, or listing evidence insufficient",processed_at:new Date().toISOString()});
+     unverified++; continue;
+    }
+    const receipt = await writer.upsert(stamp(verified));
+    const saved = await entity.get(receipt.id);
+    if (!saved || saved.live_status !== "live" || candidateKey(saved) !== candidateKey(verified)) throw new Error("Readback mismatch");
+    await inbox.update(row.id,{status:"verified",opportunity_id:receipt.id,processed_at:new Date().toISOString(),reason:"Verified source and canonical readback"});
+    processed++; if(receipt.created) created++; else renewed++;
+   } catch(e) { failed++; console.warn("Candidate sync failed",String(e?.message || "unknown")); }
+ }
+ const now = Date.now();
+ const due = await entity.filter({live_status:"live",verified_at:{$gte:new Date(now-24*3600000).toISOString(),$lte:new Date(now-2*3600000).toISOString()}}, "verified_at", 30);
+ for(let i=0;i<due.length;i+=5) {
+   const batch=due.slice(i,i+5);
+   await Promise.all(batch.map(async row=>{
+    try {
+      const verified=await verifyOpportunity(row,[...JOB_CATEGORIES,...FIELD_CATEGORIES]);
+      if(!verified) { unverified++; return; } // no renewed TTL; naturally expires; transient errors are not closure
+      const record=stamp(verified);
+      const receipt=await writer.renew({id:row.id,key:candidateKey(row),previous_verified_at:row.verified_at,verified_at:record.verified_at,expires_at:record.expires_at});
+      if(receipt.updated) renewed++;
+    } catch(e) {failed++; console.warn("Recheck failed",String(e?.message||"unknown"));}
+   }));
+ }
+ const result={ok:failed===0,mode:"recheck",queued_processed:processed,checked:due.length,created,renewed,unverified,failed,scanned_at:new Date().toISOString()};
+ console.info("opportunity_recheck_result",JSON.stringify(result));
+ return Response.json(result,{status:failed?503:200});
 }
 
 export default async function(req: Request) {
@@ -194,7 +224,8 @@ export default async function(req: Request) {
     // authorize with the shared LOKIN_INTERNAL_JOB_KEY.
     const jobKeyOk = await hasInternalJobKey(req, body);
     if (!jobKeyOk && !user) return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
-    if (body?.scheduled === true && !jobKeyOk && user?.role !== "admin") return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
+    if ((body?.scheduled === true || body?.mode === "recheck") && !jobKeyOk && user?.role !== "admin") return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
+    if (body?.mode === "recheck") return await recheck(base44);
     await admitEcosystemOperation(base44, { sourceApp:'LOKIN AI', domain:'opportunities', type:'provider_sync', operation:'opportunity_source_scan', priority:45, estimatedMs:15000, background:body?.scheduled === true, tags:['provider','scheduled','ingestion'] });
 
     const region = DEFAULT_REGION;
@@ -252,28 +283,20 @@ export default async function(req: Request) {
       retrieved_at: nowIso,
       expires_at: expiresAt,
       live_status: "live",
+      verification_method:"source_content_and_application_link",
       is_new: true,
     }));
 
     // Preserve the existing record ID: re-verification renews it rather than
     // emitting another create event. Exact URL lookup has no 500-row history cap.
-    const entity = base44.asServiceRole.entities.OpportunityScan;
+    const writer = base44.asServiceRole.actors.OpportunityWriter("canonical");
     let created = 0, renewed = 0, failed = 0;
     for (const record of records) {
       try {
-        const page = await entity.filter({ apply_url: record.apply_url }, "created_date", 50);
-        const existing = Array.isArray(page) ? page : page.items || [];
-        if (existing.length) {
-          const existingRecord = existing[0];
-          await entity.update(existingRecord.id, { ...record, is_new: false });
-          renewed++;
-        } else {
-          await entity.create(record);
-          created++;
-        }
+        const receipt = await writer.upsert(record);
+        if(receipt.created) created++; else renewed++;
       } catch (e) {
-        failed++;
-        console.warn("opportunity persistence failed:", (e as Error)?.message || "Unknown error");
+        failed++; console.warn("opportunity persistence failed:", (e as Error)?.message || "Unknown error");
       }
     }
     const result = {

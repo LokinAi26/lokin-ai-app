@@ -1,0 +1,11 @@
+import assert from "node:assert/strict"; import {safeOpportunityUrl,canonicalOpportunityUrl,contextualEvidence,isSpecificSource} from "../base44/shared/opportunitySourcePolicy.js";
+assert.equal(safeOpportunityUrl("https://unknown.example/job/1"),"");
+assert.equal(safeOpportunityUrl("https://jobs.lever.co@evil.example/job/1"),"");
+assert.equal(safeOpportunityUrl("https://127.0.0.1/job/1"),"");
+assert.equal(safeOpportunityUrl("http://jobs.lever.co/job/1"),"");
+assert.equal(canonicalOpportunityUrl("https://jobs.lever.co/abc/Id?jobId=3&utm_source=x#foo"),"https://jobs.lever.co/abc/Id?jobId=3");
+assert.equal(isSpecificSource("https://jobs.lever.co/"),false);
+assert.equal(contextualEvidence("<p>Medical Courier Virginia Beach</p>","Medical Courier","Virginia Beach"),true);
+assert.equal(contextualEvidence("<p>Medical Courier Norfolk</p>","Medical Courier","Virginia Beach"),false);
+assert.equal(contextualEvidence("<p>Medical Courier Virginia Beach This job is closed</p>","Medical Courier","Virginia Beach"),false);
+console.log("Opportunity source-policy regression tests passed");
