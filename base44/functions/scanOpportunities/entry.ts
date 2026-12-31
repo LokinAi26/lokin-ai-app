@@ -216,7 +216,7 @@ async function recheck(base44: any) {
       const verified=await verifyOpportunity(row,[...JOB_CATEGORIES,...FIELD_CATEGORIES]);
       if(!verified) { unverified++; return; } // no renewed TTL; naturally expires; transient errors are not closure
       const record=stamp(verified);
-      const receipt=await writer.renew({id:row.id,key:candidateKey(row),previous_verified_at:row.verified_at,verified_at:record.verified_at,expires_at:record.expires_at,pay:record.pay,pay_amount:record.pay_amount});
+      const receipt=await writer.renew({id:row.id,key:candidateKey(row),previous_verified_at:row.verified_at,verified_at:record.verified_at,expires_at:record.expires_at,pay:record.pay,pay_amount:record.pay_amount,verified_fields:{employment_type:record.employment_type,vehicle_requirements:record.vehicle_requirements,qualifications:record.qualifications,posted_at:record.posted_at,notes:record.notes,source_url:record.source_url,apply_url:record.apply_url}});
       if(receipt.updated) renewed++;
     } catch(e) {failed++; console.warn("Recheck failed",String(e?.message||"unknown"));}
    }));

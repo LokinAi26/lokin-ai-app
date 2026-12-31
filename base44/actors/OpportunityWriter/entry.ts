@@ -42,7 +42,11 @@ export default class OpportunityWriter extends Actor {
     const entity = this.client.asServiceRole.entities.OpportunityScan;
     const record = await entity.get(args.id);
     if (!record || candidateKey(record) !== args.key || record.verified_at !== args.previous_verified_at) return {updated:false,reason:"changed"};
-    await entity.update(record.id,{verified_at:args.verified_at, retrieved_at:args.verified_at, expires_at:args.expires_at, scan_date:args.verified_at.slice(0,10),verification_method:"source_content_and_application_link",live_status:"live",is_new:false,canonical_key:args.key,pay:args.pay||"",pay_amount:Number(args.pay_amount)||0,last_recheck_at:args.verified_at});
+    const fields=args.verified_fields || {};
+    if (!safeOpportunityUrl(fields.source_url) || !safeOpportunityUrl(fields.apply_url)) throw new ActorError(400,"Invalid verified links");
+    const key = candidateKey(fields);
+    if (!key) throw new ActorError(400,"Missing verified identity");
+    await entity.update(record.id,{employment_type:String(fields.employment_type||""),vehicle_requirements:String(fields.vehicle_requirements||""),qualifications:String(fields.qualifications||""),posted_at:String(fields.posted_at||""),notes:String(fields.notes||""),source_url:fields.source_url,apply_url:fields.apply_url,canonical_apply_key:isSpecificSource(fields.apply_url)?canonicalOpportunityUrl(fields.apply_url):"",canonical_source_key:canonicalOpportunityUrl(fields.source_url),verified_at:args.verified_at, retrieved_at:args.verified_at, expires_at:args.expires_at, scan_date:args.verified_at.slice(0,10),verification_method:"source_content_and_application_link",live_status:"live",is_new:false,canonical_key:key,pay:args.pay||"",pay_amount:Number(args.pay_amount)||0,last_recheck_at:args.verified_at});
     return {updated:true,id:record.id};
   });
  }
