@@ -1,0 +1,11 @@
+import assert from "node:assert/strict";
+import { isFreshLive, dedupeFresh, JOB_CATEGORIES, LIVE_TTL_MS } from "../src/lib/opportunityFreshness.js";
+const now = Date.now();
+const base = { live_status:"live", apply_url:"https://example.com/job/1", source_url:"https://example.com/job/1", verified_at:new Date(now-10000).toISOString(), expires_at:new Date(now+LIVE_TTL_MS-10000).toISOString(), category:"medical_courier" };
+assert.equal(isFreshLive(base,now),true);
+assert.equal(isFreshLive({...base,expires_at:new Date(now).toISOString()},now),false);
+assert.equal(isFreshLive({...base,verified_at:new Date(now+1000).toISOString()},now),false);
+assert.equal(isFreshLive({...base,verified_at:new Date(now-LIVE_TTL_MS).toISOString()},now),false);
+assert.equal(isFreshLive({...base,live_status:"unverified"},now),false);
+assert.equal(dedupeFresh([base,base,{...base,category:"survey"}],JOB_CATEGORIES,now).length,1);
+console.log("Opportunity freshness regression tests passed");

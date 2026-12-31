@@ -14,8 +14,7 @@
             "function_name": "scanOpportunities",
             "args": {
               "scheduled": true,
-              "mode": "jobs",
-              "internal_job_key": "REPLACE_WITH_LOKIN_INTERNAL_JOB_KEY"
+              "mode": "jobs"
             }
           },
           "then": "scan_gigs",
@@ -32,8 +31,7 @@
             "function_name": "scanOpportunities",
             "args": {
               "scheduled": true,
-              "mode": "gigs",
-              "internal_job_key": "REPLACE_WITH_LOKIN_INTERNAL_JOB_KEY"
+              "mode": "gigs"
             }
           },
           "then": "end",
@@ -51,7 +49,7 @@
       "trigger_type": "scheduled",
       "events": [],
       "schedule_mode": "recurring",
-      "cron_expression": "0 7 * * *",
+      "cron_expression": "0 1,7,13,19 * * *",
       "one_time_date": null,
       "timezone": "America/New_York",
       "interval_value": null,
@@ -63,5 +61,5 @@
     }
   },
   "name": "Monday Opportunity Scan",
-  "description": "Daily auto-scan that live-verifies current Hampton Roads gig opportunities \u2014 delivery/courier jobs plus mystery shopping, food review, product testing and paid research. App pages also refresh on demand and hide expired/unverified records."
+  "description": "Discovery and re-verification every six hours. Existing listings are renewed by URL; never display expired listings."
 }

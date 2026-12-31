@@ -13,7 +13,7 @@ function freshnessScore(opportunity, nowMs) {
   const expiresMs = new Date(opportunity?.expires_at || 0).getTime();
   if (!Number.isFinite(verifiedMs) || opportunity?.live_status !== "live") return 0;
   if (Number.isFinite(expiresMs) && expiresMs > 0 && nowMs > expiresMs) return 0;
-  return clamp(100 - (Math.max(0, nowMs - verifiedMs) / 21_600_000) * 100);
+  return clamp(100 - (Math.max(0, nowMs - verifiedMs) / 28_800_000) * 100);
 }
 
 function scoreOpportunity(opportunity, preferences, nowMs) {

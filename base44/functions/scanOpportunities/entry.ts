@@ -9,6 +9,9 @@ import { hasInternalJobKey } from "../../shared/internalJobKey.ts";
 
 const DEFAULT_REGION = "Hampton Roads, Virginia";
 const MAX_RESULTS = 30;
+const FRESHNESS_MS = 8 * 60 * 60 * 1000;
+const LOCALITY = /\b(hampton roads|virginia beach|norfolk|chesapeake|portsmouth|suffolk|newport news|hampton|poquoson|yorktown|williamsburg|smithfield|isle of wight)\b/i;
+
 
 const JOB_CATEGORIES = [
   "gig_app", "w2_driver", "courier_1099", "medical_courier", "package_courier",
@@ -113,6 +116,7 @@ async function verifyOpportunity(o: any, allowed: string[]) {
   const company = String(o?.company || "").trim();
   const category = allowed.includes(String(o?.category)) ? String(o.category) : "";
   if (!title || !company || !category) return null;
+  if (JOB_CATEGORIES.includes(category) && !LOCALITY.test(String(o?.location || ""))) return null;
 
   const [applyUrl, sourceUrl] = await Promise.all([
     verifyReachableUrl(o?.apply_url),
@@ -172,9 +176,10 @@ export default async function(req: Request) {
     // authorize with the shared LOKIN_INTERNAL_JOB_KEY.
     const jobKeyOk = await hasInternalJobKey(req, body);
     if (!jobKeyOk && !user) return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+    if (body?.scheduled === true && !jobKeyOk && user?.role !== "admin") return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
     await admitEcosystemOperation(base44, { sourceApp:'LOKIN AI', domain:'opportunities', type:'provider_sync', operation:'opportunity_source_scan', priority:45, estimatedMs:15000, background:body?.scheduled === true, tags:['provider','scheduled','ingestion'] });
 
-    const region = String(body?.region || DEFAULT_REGION).trim().slice(0, 160) || DEFAULT_REGION;
+    const region = DEFAULT_REGION;
     const allowed = categoriesFor(mode);
     const llm = await invokeLLMWithAdmission(base44, {
       prompt: buildPrompt(region, mode),
@@ -219,7 +224,7 @@ export default async function(req: Request) {
     const now = new Date();
     const nowIso = now.toISOString();
     const today = nowIso.slice(0, 10);
-    const expiresAt = new Date(now.getTime() + 6 * 60 * 60 * 1000).toISOString();
+    const expiresAt = new Date(now.getTime() + FRESHNESS_MS).toISOString();
 
     const records = verified.map((o) => ({
       ...o,
@@ -232,35 +237,38 @@ export default async function(req: Request) {
       is_new: true,
     }));
 
-    // Create one record at a time: bulkCreate skips per-record side effects,
-    // which would also skip the Opportunity Match Alerts entity trigger —
-    // scanned opportunities would never fire driver match alerts. Skip any
-    // listing whose apply URL is already in the Hub so re-scans don't dupe.
-    let created: any[] = [];
-    if (records.length) {
-      const existing = await base44.asServiceRole.entities.OpportunityScan.filter({}, '-created_date', 500);
-      const known = new Set(existing.map((r) => String(r.apply_url || '').toLowerCase()));
-      const fresh = records.filter((r) => !known.has(String(r.apply_url || '').toLowerCase()));
-      for (const record of fresh) {
-        try {
-          const rec = await base44.asServiceRole.entities.OpportunityScan.create(record);
-          if (rec) created.push(rec);
-        } catch (e) {
-          console.warn("opportunity create failed:", (e as Error)?.message || e);
+    // Preserve the existing record ID: re-verification renews it rather than
+    // emitting another create event. Exact URL lookup has no 500-row history cap.
+    const entity = base44.asServiceRole.entities.OpportunityScan;
+    let created = 0, renewed = 0, failed = 0;
+    for (const record of records) {
+      try {
+        const page = await entity.filter({ apply_url: record.apply_url }, { sort: "created_date", limit: 50 });
+        const existing = Array.isArray(page) ? page : page.items || [];
+        if (existing.length) {
+          const existingRecord = existing[0];
+          await entity.update(existingRecord.id, { ...record, is_new: false });
+          renewed++;
+        } else {
+          await entity.create(record);
+          created++;
         }
+      } catch (e) {
+        failed++;
+        console.warn("opportunity persistence failed:", (e as Error)?.message || "Unknown error");
       }
     }
-
-    return Response.json({
-      ok: true,
-      mode,
-      region,
-      scanned_at: nowIso,
+    const result = {
+      ok: failed === 0,
+      mode, region, scanned_at: nowIso,
       raw_found: raw.length,
-      verified_live: created.length,
-      rejected_unverified: Math.max(0, raw.length - created.length),
-      freshness_minutes: 360,
-    });
+      verified_live: created + renewed,
+      created, renewed, persistence_failed: failed,
+      rejected_unverified: Math.max(0, raw.length - verified.length),
+      freshness_minutes: FRESHNESS_MS / 60000,
+    };
+    console.info("opportunity_scan_result", JSON.stringify(result));
+    return Response.json(result, { status: failed ? 503 : 200 });
   } catch (error) {
     console.error("scanOpportunities error:", error);
     return Response.json({ ok: false, error: error instanceof Error ? error.message : "Live opportunity scan failed" }, { status: 500 });

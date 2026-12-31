@@ -1,4 +1,5 @@
 import { useEffect, useState, useMemo } from "react";
+import { dedupeFresh, JOB_CATEGORIES } from "@/lib/opportunityFreshness";
 import { Radar, RefreshCw, Sparkles, GitCompare, Info } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { loadDriverPrefs } from "@/context/DriverPrefsContext";
@@ -9,33 +10,11 @@ import OpportunityCompare from "@/components/opportunities/OpportunityCompare";
 import OpportunityAlerts from "@/components/opportunities/OpportunityAlerts";
 
 const FILTER_KEY = "lokin_opp_filters";
-const LIVE_TTL_MS = 6 * 60 * 60 * 1000;
-
-function isFreshLive(item) {
-  if (item?.live_status !== "live" || !item?.apply_url || !item?.source_url || !item?.verified_at) return false;
-  const verified = new Date(item.verified_at).getTime();
-  const expires = item?.expires_at ? new Date(item.expires_at).getTime() : verified + LIVE_TTL_MS;
-  const now = Date.now();
-  return Number.isFinite(verified) && now <= expires && now - verified <= LIVE_TTL_MS;
-}
-
-function dedupeLive(items) {
-  const seen = new Set();
-  return items
-    .filter(isFreshLive)
-    .sort((a, b) => String(b.verified_at || "").localeCompare(String(a.verified_at || "")))
-    .filter((item) => {
-      const key = String(item.apply_url || "").toLowerCase();
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
-}
-
 export default function Opportunities() {
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
   const [scanning, setScanning] = useState(false);
+  const [error, setError] = useState("");
   const [prefs, setPrefs] = useState({});
   const [selected, setSelected] = useState([]);
   const [sheet, setSheet] = useState({ open: false, mode: "compare", autoRecommend: false });
@@ -53,40 +32,42 @@ export default function Opportunities() {
     localStorage.setItem(FILTER_KEY, JSON.stringify(filters));
   }, [filters]);
 
-  async function load() {
-    setLoading(true);
+  async function load(quiet = false) {
+    if (!quiet) setLoading(true);
     try {
-      const recs = await base44.entities.OpportunityScan.list("-verified_at", 250);
-      setItems(dedupeLive(recs));
+      const recs = await base44.entities.OpportunityScan.filter({category: {$in: [...JOB_CATEGORIES]}, live_status: "live"}, "-verified_at", 250);
+      setItems(dedupeFresh(recs, JOB_CATEGORIES));
+      setError("");
       try {
         setPrefs((await loadDriverPrefs()) || {});
       } catch {}
     } catch (e) {
       console.error(e);
+      setItems(previous => dedupeFresh(previous, JOB_CATEGORIES));
+      setError("Could not refresh opportunities. Please retry.");
     } finally {
-      setLoading(false);
+      if (!quiet) setLoading(false);
     }
   }
 
   useEffect(() => {
-    (async () => {
-      await load();
-      try {
-        const recs = await base44.entities.OpportunityScan.list("-verified_at", 20);
-        const fresh = dedupeLive(recs);
-        const newest = fresh[0]?.verified_at ? new Date(fresh[0].verified_at).getTime() : 0;
-        if (!newest || Date.now() - newest > 15 * 60 * 1000) await runScan(true);
-      } catch {}
-    })();
+    load();
+    const refresh = () => { if (document.visibilityState === "visible") load(true); };
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, []);
 
-  async function runScan(quiet = false) {
+  async function runScan() {
     setScanning(true);
+    setError("");
     try {
-      await base44.functions.invoke("scanOpportunities", { mode: "jobs" });
+      const response = await base44.functions.invoke("scanOpportunities", { mode: "jobs" });
+      if (!response.data?.ok) throw new Error("Scan incomplete");
       await load();
     } catch (e) {
       console.error(e);
+      setError("Live scan failed. Please retry.");
     } finally {
       setScanning(false);
     }
@@ -148,6 +129,7 @@ export default function Opportunities() {
         </button>
       </div>
 
+      {error && <div role="alert" className="text-sm text-destructive">{error}</div>}
       {lastScan && (
         <div className="text-[11px] text-white/40 -mt-2">Latest live verification: <span className="text-primary font-semibold">{lastScan}</span> · {items.length} reachable openings</div>
       )}

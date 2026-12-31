@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
+import { dedupeFresh } from "@/lib/opportunityFreshness";
 import { BadgeCheck, ExternalLink, MapPin, RefreshCw, ShoppingBag, Utensils, Package, FlaskConical, ClipboardList, Clock3 } from "lucide-react";
 import { base44 } from "@/api/base44Client";
 import { useToast } from "@/components/ui/use-toast";
 
-const LIVE_TTL_MS = 6 * 60 * 60 * 1000;
 const FIELD_TYPES = new Set(["mystery_shop", "food_review", "product_test", "paid_research", "survey"]);
 
 const TYPE_META = {
@@ -14,14 +14,6 @@ const TYPE_META = {
   survey: { label: "Survey / Field Study", icon: ClipboardList },
 };
 
-function isFreshLive(item) {
-  if (item?.live_status !== "live" || !item?.apply_url || !item?.source_url || !item?.verified_at) return false;
-  const verified = new Date(item.verified_at).getTime();
-  const expires = item?.expires_at ? new Date(item.expires_at).getTime() : verified + LIVE_TTL_MS;
-  const now = Date.now();
-  return Number.isFinite(verified) && now <= expires && now - verified <= LIVE_TTL_MS;
-}
-
 function relativeVerified(value) {
   const ms = Date.now() - new Date(value).getTime();
   if (!Number.isFinite(ms) || ms < 0) return "verified now";
@@ -29,19 +21,6 @@ function relativeVerified(value) {
   if (mins < 2) return "verified now";
   if (mins < 60) return `verified ${mins}m ago`;
   return `verified ${Math.round(mins / 60)}h ago`;
-}
-
-function dedupeLatest(items) {
-  const map = new Map();
-  items
-    .filter(isFreshLive)
-    .filter((x) => FIELD_TYPES.has(x.category))
-    .sort((a, b) => String(b.verified_at || "").localeCompare(String(a.verified_at || "")))
-    .forEach((item) => {
-      const key = String(item.apply_url || "").toLowerCase();
-      if (key && !map.has(key)) map.set(key, item);
-    });
-  return [...map.values()];
 }
 
 export default function GigTasks() {
@@ -53,10 +32,10 @@ export default function GigTasks() {
   const [lastScanAt, setLastScanAt] = useState(null);
 
   async function loadFresh() {
-    const all = await base44.entities.OpportunityScan.list("-verified_at", 200);
-    const fresh = dedupeLatest(all);
+    const all = await base44.entities.OpportunityScan.filter({category: {$in: [...FIELD_TYPES]}, live_status: "live"}, "-verified_at", 200);
+    const fresh = dedupeFresh(all, FIELD_TYPES);
     setItems(fresh);
-    if (fresh[0]?.verified_at) setLastScanAt(fresh[0].verified_at);
+    setLastScanAt(fresh[0]?.verified_at || null);
     return fresh;
   }
 
@@ -66,7 +45,7 @@ export default function GigTasks() {
       const response = await base44.functions.invoke("scanOpportunities", { mode: "gigs" });
       if (!response.data?.ok) throw new Error(response.data?.error || "Live scan failed");
       await loadFresh();
-      setLastScanAt(response.data?.scanned_at || new Date().toISOString());
+      
       if (!quiet) {
         toast({
           title: "Live opportunity scan complete",
@@ -82,20 +61,16 @@ export default function GigTasks() {
 
   useEffect(() => {
     let alive = true;
-    (async () => {
-      setLoading(true);
-      try {
-        const fresh = await loadFresh();
-        if (!alive) return;
-        const newest = fresh[0]?.verified_at ? new Date(fresh[0].verified_at).getTime() : 0;
-        if (!newest || Date.now() - newest > 15 * 60 * 1000) await scanLive({ quiet: true });
-      } catch (e) {
-        console.error(e);
-      } finally {
-        if (alive) setLoading(false);
-      }
-    })();
-    return () => { alive = false; };
+    const refresh = async () => {
+      if (document.visibilityState !== "visible") return;
+      try { await loadFresh(); }
+      catch (e) { console.error(e); if (alive) setItems(prev => dedupeFresh(prev, FIELD_TYPES)); }
+      finally { if (alive) setLoading(false); }
+    };
+    refresh();
+    const timer = setInterval(refresh, 60000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => { alive = false; clearInterval(timer); document.removeEventListener("visibilitychange", refresh); };
   }, []);
 
   const filtered = useMemo(
