@@ -98,10 +98,10 @@ export default function OpportunityCompare({ open, onClose, opps, prefs, autoRec
               <>
                 <div className="flex items-center justify-between gap-2">
                   <div className="text-[10px] tracking-[0.18em] text-primary font-display">LOKIN SEAL · SENSE → EVALUATE → ADVISE</div>
-                  {rec.ranked?.[0] && <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">{rec.ranked[0].score}/100 · {rec.ranked[0].confidence}% confidence</span>}
+                  {rec.top_match_id && rec.ranked?.[0] && <span className="rounded-full border border-primary/30 bg-primary/10 px-2 py-0.5 text-[10px] font-bold text-primary">{rec.ranked[0].score}/100 · {rec.ranked[0].confidence}% confidence</span>}
                 </div>
                 <p className="text-sm text-white/85 leading-relaxed">{rec.recommendation}</p>
-                {rec.ranked?.[0]?.evaluate?.blockers?.length > 0 && (
+                {rec.top_match_id && rec.ranked?.[0]?.evaluate?.blockers?.length > 0 && (
                   <div className="rounded-lg border border-destructive/25 bg-destructive/5 p-2 text-[11px] text-destructive/90">
                     {rec.ranked[0].evaluate.blockers.join(" · ")}
                   </div>

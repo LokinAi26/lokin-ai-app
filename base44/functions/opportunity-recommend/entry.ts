@@ -121,7 +121,7 @@ export default async function(req) {
 
     const ranked = opportunities
       .map((opportunity) => scoreOpportunity(opportunity, preferences, Date.now()))
-      .sort((a, b) => b.score - a.score || b.confidence - a.confidence);
+      .sort((a, b) => Number(a.advise.action === "avoid") - Number(b.advise.action === "avoid") || b.score - a.score || b.confidence - a.confidence);
     const eligible = ranked.filter(item => item.advise.action !== "avoid");
     if (!eligible.length) return Response.json({ ok: true, engine: "SEAL", top_match_id: null, top_match_index: null, recommendation: "No currently eligible verified opportunity.", requires_driver_authorization: true, ranked, alternatives: [] });
 
