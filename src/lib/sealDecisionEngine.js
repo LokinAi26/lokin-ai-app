@@ -8,10 +8,10 @@ const round = (value, digits = 1) => {
 function freshnessScore(opportunity, nowMs = Date.now()) {
   const verifiedMs = new Date(opportunity?.verified_at || 0).getTime();
   const expiresMs = new Date(opportunity?.expires_at || 0).getTime();
-  if (!Number.isFinite(verifiedMs) || opportunity?.live_status !== "live") return 0;
-  if (Number.isFinite(expiresMs) && expiresMs > 0 && nowMs > expiresMs) return 0;
+  if (!Number.isFinite(verifiedMs) || verifiedMs > nowMs || opportunity?.live_status !== "live" || !opportunity?.source_url || !opportunity?.apply_url) return 0;
+  if (Number.isFinite(expiresMs) && expiresMs > 0 && nowMs >= expiresMs) return 0;
   const ageHours = Math.max(0, (nowMs - verifiedMs) / 3_600_000);
-  return clamp(100 - (ageHours / 6) * 100);
+  return clamp(100 - (ageHours / 8) * 100);
 }
 
 function vehicleFit(opportunity, preferences) {
@@ -116,5 +116,5 @@ export function calculateSealDecision(opportunity, preferences = {}, nowMs = Dat
 export function rankSealOpportunities(opportunities, preferences = {}, nowMs = Date.now()) {
   return opportunities
     .map((opportunity) => ({ opportunity, decision: calculateSealDecision(opportunity, preferences, nowMs) }))
-    .sort((a, b) => b.decision.score - a.decision.score || b.decision.confidence - a.decision.confidence);
+    .sort((a, b) => Number(a.decision.recommendation === "avoid") - Number(b.decision.recommendation === "avoid") || b.decision.score - a.decision.score || b.decision.confidence - a.decision.confidence);
 }

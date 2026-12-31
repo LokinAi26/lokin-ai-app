@@ -261,7 +261,7 @@ export default async function(req: Request) {
     let created = 0, renewed = 0, failed = 0;
     for (const record of records) {
       try {
-        const page = await entity.filter({ apply_url: record.apply_url }, { sort: "created_date", limit: 50 });
+        const page = await entity.filter({ apply_url: record.apply_url }, "created_date", 50);
         const existing = Array.isArray(page) ? page : page.items || [];
         if (existing.length) {
           const existingRecord = existing[0];
