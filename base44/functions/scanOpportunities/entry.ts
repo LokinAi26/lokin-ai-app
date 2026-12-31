@@ -32,13 +32,15 @@ function categoriesFor(mode: string) {
 function safeHttpUrl(value: unknown) {
   try {
     const url = new URL(String(value || "").trim());
-    return url.protocol === "https:" || url.protocol === "http:" ? url.toString() : "";
+    const host = url.hostname.toLowerCase();
+    if (url.protocol !== "https:" || url.username || url.password || (url.port && url.port !== "443") || !host.includes(".") || /^([0-9]|\[)/.test(host) || /(?:^|\.)(?:localhost|local|internal|test|invalid|example|lan|home|onion)$/.test(host)) return "";
+    return url.toString();
   } catch {
     return "";
   }
 }
 
-async function verifyReachableUrl(value: unknown) {
+async function verifyReachableUrl(value: unknown, title: string, requireListing = false) {
   const url = safeHttpUrl(value);
   if (!url) return null;
   const controller = new AbortController();
@@ -46,15 +48,31 @@ async function verifyReachableUrl(value: unknown) {
   try {
     const response = await fetch(url, {
       method: "GET",
-      redirect: "follow",
+      redirect: "manual",
       signal: controller.signal,
       headers: {
         "user-agent": "Mozilla/5.0 (compatible; LOKINOpportunityVerifier/1.0)",
         "accept": "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8",
       },
     });
-    try { await response.body?.cancel(); } catch {}
-    if (response.status < 200 || response.status >= 400) return null;
+    if (response.status < 200 || response.status >= 300) { await response.body?.cancel(); return null; }
+    if (requireListing) {
+      const reader = response.body?.getReader();
+      if (!reader) return null;
+      let text = "";
+      try {
+        const decoder = new TextDecoder();
+        while (text.length < 262144) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          text += decoder.decode(value, { stream: true });
+        }
+      } finally { await reader.cancel().catch(() => {}); }
+      const plain = text.replace(/<[^>]*>/g, " ").toLowerCase();
+      if (/this (job|position|listing|opportunity) (is |has been )?(no longer available|closed|filled|expired)|applications? (are|is) (now )?closed/.test(plain)) return null;
+      const words = title.toLowerCase().match(/[a-z0-9]{4,}/g) || [];
+      if (!words.length || words.filter(word => plain.includes(word)).length < Math.max(1, Math.ceil(words.length * 0.65))) return null;
+    } else { await response.body?.cancel(); }
     const finalUrl = safeHttpUrl(response.url || url);
     return finalUrl || url;
   } catch {
@@ -119,8 +137,8 @@ async function verifyOpportunity(o: any, allowed: string[]) {
   if (JOB_CATEGORIES.includes(category) && !LOCALITY.test(String(o?.location || ""))) return null;
 
   const [applyUrl, sourceUrl] = await Promise.all([
-    verifyReachableUrl(o?.apply_url),
-    verifyReachableUrl(o?.source_url),
+    verifyReachableUrl(o?.apply_url, title),
+    verifyReachableUrl(o?.source_url, title, true),
   ]);
   if (!applyUrl || !sourceUrl) return null;
 

@@ -11,8 +11,8 @@ const round = (value, digits = 1) => {
 function freshnessScore(opportunity, nowMs) {
   const verifiedMs = new Date(opportunity?.verified_at || 0).getTime();
   const expiresMs = new Date(opportunity?.expires_at || 0).getTime();
-  if (!Number.isFinite(verifiedMs) || opportunity?.live_status !== "live") return 0;
-  if (Number.isFinite(expiresMs) && expiresMs > 0 && nowMs > expiresMs) return 0;
+  if (!Number.isFinite(verifiedMs) || verifiedMs > nowMs || opportunity?.live_status !== "live" || !opportunity?.source_url || !opportunity?.apply_url) return 0;
+  if (Number.isFinite(expiresMs) && expiresMs > 0 && nowMs >= expiresMs) return 0;
   return clamp(100 - (Math.max(0, nowMs - verifiedMs) / 28_800_000) * 100);
 }
 
@@ -122,8 +122,10 @@ export default async function(req) {
     const ranked = opportunities
       .map((opportunity) => scoreOpportunity(opportunity, preferences, Date.now()))
       .sort((a, b) => b.score - a.score || b.confidence - a.confidence);
+    const eligible = ranked.filter(item => item.advise.action !== "avoid");
+    if (!eligible.length) return Response.json({ ok: true, engine: "SEAL", top_match_id: null, top_match_index: null, recommendation: "No currently eligible verified opportunity.", requires_driver_authorization: true, ranked, alternatives: [] });
 
-    const top = ranked[0];
+    const top = eligible[0];
     return Response.json({
       ok: true,
       engine: "SEAL",
@@ -133,7 +135,7 @@ export default async function(req) {
       recommendation: `${top.title} is the highest-ranked option at ${top.score}/100 with ${top.confidence}% data confidence. ${top.advise.explanation}`,
       requires_driver_authorization: true,
       ranked,
-      alternatives: ranked.slice(1, 4).map((item) => ({
+      alternatives: eligible.slice(1, 4).map((item) => ({
         opportunity_id: item.opportunity_id,
         index: opportunities.findIndex((opportunity) => opportunity.id === item.opportunity_id) + 1,
         score: item.score,
