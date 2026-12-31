@@ -30,7 +30,7 @@ function categoriesFor(mode: string) {
   return JOB_CATEGORIES;
 }
 
-async function verifyReachableUrl(value: unknown, title: string, requireListing = false, locality = "") {
+async function verifyReachableUrl(value: unknown, title: string, requireListing = false, locality = "", company = "", pay = "") {
   const url = safeOpportunityUrl(value);
   if (!url) return null;
   const controller = new AbortController();
@@ -59,9 +59,14 @@ async function verifyReachableUrl(value: unknown, title: string, requireListing 
         }
       } finally { await reader.cancel().catch(() => {}); }
       if (!contextualEvidence(text, title, locality)) return null;
+      const plain = text.replace(/<[^>]*>/g," ").toLowerCase().replace(/\s+/g," ");
+      const companyText = company.toLowerCase().trim();
+      if (!companyText || !plain.includes(companyText)) return null;
+      const payText=pay.toLowerCase().trim();
+      return { url, payVerified: Boolean(payText && plain.includes(payText)) };
     } else { await response.body?.cancel(); }
     const finalUrl = safeOpportunityUrl(response.url || url);
-    return finalUrl || null;
+    return finalUrl ? {url:finalUrl,payVerified:false} : null;
   } catch {
     return null;
   } finally {
@@ -120,12 +125,17 @@ async function verifyOpportunity(o: any, allowed: string[]) {
   const title = String(o?.title || "").trim();
   const company = String(o?.company || "").trim();
   const category = allowed.includes(String(o?.category)) ? String(o.category) : "";
-  if (!title || !company || !category || !isSpecificSource(o?.source_url)) return null;
+  if (!title || !company || !category) return null;
+  const location = String(o?.location || "");
+  const local = LOCALITY.test(location);
+  if (!local && (JOB_CATEGORIES.includes(category) || !/\b(remote|online|virtual|nationwide)\b/i.test(location))) return null;
+  const evidenceUrl = isSpecificSource(o?.source_url) ? o.source_url : isSpecificSource(o?.apply_url) ? o.apply_url : "";
+  if (!evidenceUrl) return null;
   if (JOB_CATEGORIES.includes(category) && !LOCALITY.test(String(o?.location || ""))) return null;
 
   const [applyUrl, sourceUrl] = await Promise.all([
     verifyReachableUrl(o?.apply_url, title),
-    verifyReachableUrl(o?.source_url, title, true, JOB_CATEGORIES.includes(category) ? String(o?.location || "") : ""),
+    verifyReachableUrl(evidenceUrl, title, true, location, company, String(o?.pay || "")),
   ]);
   if (!applyUrl || !sourceUrl) return null;
 
@@ -135,8 +145,8 @@ async function verifyOpportunity(o: any, allowed: string[]) {
     platform: company,
     category,
     role_type: ["personal_car", "cargo_van", "box_truck", "any"].includes(o?.role_type) ? o.role_type : "any",
-    pay: String(o?.pay || "").trim(),
-    pay_amount: Number(o?.pay_amount) > 0 ? Number(o.pay_amount) : 0,
+    pay: sourceUrl.payVerified ? String(o?.pay || "").trim() : "",
+    pay_amount: sourceUrl.payVerified && o?.pay_basis === "hourly" && /^\$?\d+(?:\.\d+)?\s*(?:\/hr|\/hour|per hour)$/i.test(String(o?.pay||"").trim()) ? Number(String(o.pay).match(/\d+(?:\.\d+)?/)[0]) : 0,
     pay_source: "advertised",
     pay_basis: ["hourly", "per_delivery", "per_trip", "per_mile", "daily", "weekly", "salary", "per_task"].includes(o?.pay_basis) ? o.pay_basis : "hourly",
     employment_type: String(o?.employment_type || "").trim(),
@@ -146,9 +156,9 @@ async function verifyOpportunity(o: any, allowed: string[]) {
     vehicle_requirements: String(o?.vehicle_requirements || "").trim(),
     qualifications: String(o?.qualifications || "").trim(),
     location: String(o?.location || "").trim(),
-    apply_url: applyUrl,
+    apply_url: applyUrl.url,
     source: String(o?.source || company).trim(),
-    source_url: sourceUrl,
+    source_url: sourceUrl.url,
     posted_at: String(o?.posted_at || "").trim(),
     notes: String(o?.notes || "").trim(),
   };
@@ -179,12 +189,13 @@ async function recheck(base44: any) {
  const inbox = base44.asServiceRole.entities.OpportunityDiscoveryCandidate;
  const writer = base44.asServiceRole.actors.OpportunityWriter("canonical");
  let processed=0, created=0, renewed=0, failed=0, unverified=0;
- const pending = await inbox.filter({status:"pending"}, "created_date", 12);
+ const pending = await inbox.filter({status:"pending",$or:[{next_attempt_at:{$exists:false}},{next_attempt_at:{$lte:new Date().toISOString()}}]}, "created_date", 8);
  for (const row of pending) {
    try {
     const verified = await verifyOpportunity(row.candidate, [...JOB_CATEGORIES,...FIELD_CATEGORIES]);
     if (!verified) {
-     await inbox.update(row.id,{status:"unverified",reason:"Source unapproved, unavailable, closed, or listing evidence insufficient",processed_at:new Date().toISOString()});
+     const attempts=Number(row.attempts||0)+1;
+     await inbox.update(row.id,{status:attempts>=3?"unverified":"pending",attempts,next_attempt_at:new Date(Date.now()+2*3600000).toISOString(),reason:"Source unapproved, unavailable, closed, or listing evidence insufficient",processed_at:new Date().toISOString()});
      unverified++; continue;
     }
     const receipt = await writer.upsert(stamp(verified));
@@ -195,15 +206,16 @@ async function recheck(base44: any) {
    } catch(e) { failed++; console.warn("Candidate sync failed",String(e?.message || "unknown")); }
  }
  const now = Date.now();
- const due = await entity.filter({live_status:"live",verified_at:{$gte:new Date(now-24*3600000).toISOString(),$lte:new Date(now-2*3600000).toISOString()}}, "verified_at", 30);
+ const due = await entity.filter({live_status:"live",verified_at:{$gte:new Date(now-24*3600000).toISOString(),$lte:new Date(now-2*3600000).toISOString()},$or:[{last_recheck_at:{$exists:false}},{last_recheck_at:{$lte:new Date(now-2*3600000).toISOString()}}]}, "last_recheck_at", 30);
  for(let i=0;i<due.length;i+=5) {
    const batch=due.slice(i,i+5);
    await Promise.all(batch.map(async row=>{
     try {
+      await writer.attempt({id:row.id,previous_verified_at:row.verified_at,last_recheck_at:new Date().toISOString()});
       const verified=await verifyOpportunity(row,[...JOB_CATEGORIES,...FIELD_CATEGORIES]);
       if(!verified) { unverified++; return; } // no renewed TTL; naturally expires; transient errors are not closure
       const record=stamp(verified);
-      const receipt=await writer.renew({id:row.id,key:candidateKey(row),previous_verified_at:row.verified_at,verified_at:record.verified_at,expires_at:record.expires_at});
+      const receipt=await writer.renew({id:row.id,key:candidateKey(row),previous_verified_at:row.verified_at,verified_at:record.verified_at,expires_at:record.expires_at,pay:record.pay,pay_amount:record.pay_amount});
       if(receipt.updated) renewed++;
     } catch(e) {failed++; console.warn("Recheck failed",String(e?.message||"unknown"));}
    }));

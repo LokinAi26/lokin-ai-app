@@ -67,7 +67,7 @@
         "user_reported"
       ],
       "default": "advertised",
-      "description": "How the pay figure was sourced — never a guarantee."
+      "description": "How the pay figure was sourced \u2014 never a guarantee."
     },
     "pay_basis": {
       "type": "string",
@@ -169,6 +169,16 @@
     "verification_method": {
       "type": "string",
       "description": "Source evidence check method; not a hiring guarantee."
+    },
+    "canonical_apply_key": {
+      "type": "string"
+    },
+    "canonical_source_key": {
+      "type": "string"
+    },
+    "last_recheck_at": {
+      "type": "string",
+      "format": "date-time"
     }
   },
   "required": [

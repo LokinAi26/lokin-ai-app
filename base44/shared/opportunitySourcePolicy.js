@@ -27,16 +27,18 @@ export function canonicalOpportunityUrl(value) {
  return u.toString();
 }
 export function candidateKey(record) {
- return canonicalOpportunityUrl(record?.source_url) || canonicalOpportunityUrl(record?.apply_url);
+ return (isSpecificSource(record?.apply_url) && canonicalOpportunityUrl(record.apply_url)) || (isSpecificSource(record?.source_url) && canonicalOpportunityUrl(record.source_url)) || "";
 }
 export function contextualEvidence(html, title, locality = "") {
- const plain = String(html).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi," ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi," ").replace(/<[^>]*>/g," ").replace(/&(?:nbsp|amp|quot);/gi," ").toLowerCase().replace(/\s+/g," ");
+ const plain = String(html).replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi," ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi," ").replace(/<(nav|footer|header)\b[^>]*>[\s\S]*?<\/\1>/gi," ").replace(/<[^>]*>/g," ").replace(/&(?:nbsp|amp|quot);/gi," ").toLowerCase().replace(/\s+/g," ");
  if (/this (job|position|listing|opportunity) (is |has been )?(no longer available|closed|filled|expired)|applications? (are|is) (now )?closed|(?:job|position) not found/.test(plain)) return false;
  const words = String(title || "").toLowerCase().match(/[a-z0-9]{4,}/g) || [];
- if (!words.length || words.filter(w => plain.includes(w)).length < Math.max(1,Math.ceil(words.length*.8))) return false;
+ const cleanTitle = String(title || "").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+ const cleanPlain = plain.replace(/[^a-z0-9]+/g," ");
+ if (!words.length || !cleanPlain.includes(cleanTitle)) return false;
  if (locality) {
    const cities = String(locality).toLowerCase().match(/hampton roads|virginia beach|norfolk|chesapeake|portsmouth|suffolk|newport news|hampton|poquoson|yorktown|williamsburg|smithfield|isle of wight/g) || [];
-   if (!cities.some(city => plain.includes(city))) return false;
+   if (cities.length ? !cities.some(city => plain.includes(city)) : !/\b(remote|online|virtual|nationwide)\b/.test(plain)) return false;
  }
  return true;
 }
@@ -44,5 +46,7 @@ export function isSpecificSource(value) {
  const safe = safeOpportunityUrl(value);
  if (!safe) return false;
  const u = new URL(safe);
- return u.pathname.split("/").filter(Boolean).length >= 2 || u.searchParams.has("jobId");
+ const path=u.pathname.toLowerCase();
+ if (/(?:^|\/)(?:signup|register|login|search|mystery-shopping|categories|locations)(?:\/|$)/.test(path)) return false;
+ return u.searchParams.has("jobId") || /(?:\d{3,}|[a-f0-9]{8}-[a-f0-9]{4}|\/(?:job|jobs|posting|postings|study|studies|paid-studies)\/[^/]+\/[^/]+)/i.test(path) || (u.hostname === "jobs.lever.co" && u.pathname.split("/").filter(Boolean).length >= 2);
 }
