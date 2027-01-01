@@ -12,6 +12,7 @@ export default async function(req:Request) {
 
     const user = await base44.auth.me();
     if (!user) return Response.json({ error: "Sign in is required to create an OASIS project." }, { status: 401 });
+    if (user.role !== "admin") return Response.json({ error: "Forbidden" }, { status: 403 });
 
     const body = await req.json().catch(() => ({}));
     const title = clean(body.title, 160);

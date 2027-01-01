@@ -96,7 +96,7 @@ export default async function(req:Request) {
       safe(base44.asServiceRole.entities.TruckDriverProfile.filter({ user_id:user.id }, "-updated_date", 1), []),
       safe(base44.asServiceRole.entities.DriverSession.filter({ user_id:user.id }, "-started_at", 5), []),
       safe(base44.asServiceRole.entities.DriverPlatformConnection.filter({ user_id:user.id }, "-last_checked_at", 25), []),
-      safe(base44.asServiceRole.entities.OasisProductionJob.filter({ owner_user_id:user.id }, "-created_at", 80), []),
+      admin ? safe(base44.asServiceRole.entities.OasisProductionJob.filter({ owner_user_id:user.id }, "-created_at", 80), []) : Promise.resolve([]),
       admin ? safe(base44.asServiceRole.entities.LokinSystemPulse.filter({}, "-checked_at", 80), []) : Promise.resolve([]),
       safe(base44.asServiceRole.entities.EcosystemWorkloadDecision.filter({}, "-decided_at", 200), []),
       safe(base44.asServiceRole.entities.LokinVisionTelemetry.filter({ user_id:user.id }, "-last_seen_at", 10), []),

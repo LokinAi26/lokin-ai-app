@@ -72,7 +72,7 @@ const SECTIONS = [
     items: [
       { to: "/certified", icon: GraduationCap, title: "LOKIN Certified", desc: "Driver academy" },
       { to: "/safety", icon: ShieldAlert, title: "Safety", desc: "SOS & emergency tools" },
-      { to: "/oasis", icon: Sparkles, title: "LOKIN OASIS", desc: "Ideas into products and profit" },
+      { to: "/oasis", icon: Sparkles, title: "LOKIN OASIS", desc: "Ideas into products and profit", requires: "admin" },
       { to: "/brand", icon: Shirt, title: "LOKIN Brand", desc: "Apparel & gear" },
       { to: "/compliance-handoff", icon: BadgeCheck, title: "Verified Handoff", desc: "ID check workflow" },
       { to: "/support", icon: Headphones, title: "AI Support", desc: "Help & billing" },

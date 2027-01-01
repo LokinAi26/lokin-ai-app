@@ -1,4 +1,5 @@
 {
+  "name": "OasisAssetLineage",
   "type": "object",
   "description": "Append-only provenance edge connecting OASIS inputs, jobs, models, approvals, and outputs",
   "properties": {
@@ -86,22 +87,15 @@
     "created_at"
   ],
   "rls": {
-    "create": {
+    "read": {
       "user_condition": {
         "role": "admin"
       }
     },
-    "read": {
-      "$or": [
-        {
-          "data.owner_user_id": "{{user.id}}"
-        },
-        {
-          "user_condition": {
-            "role": "admin"
-          }
-        }
-      ]
+    "create": {
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "update": {
       "user_condition": {
@@ -113,6 +107,5 @@
         "role": "admin"
       }
     }
-  },
-  "name": "OasisAssetLineage"
+  }
 }

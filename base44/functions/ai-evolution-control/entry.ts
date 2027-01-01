@@ -24,6 +24,7 @@ export default async function(req:Request){
   const action=txt(body.action,80)||'status';
 
   if(action==='status'){
+   if(!admin(user))return Response.json({error:'ADMIN_REQUIRED'},{status:403});
    const [speech,evaluations]=await Promise.all([
     base44.asServiceRole.entities.SpeechProviderState.list('-last_checked_at',25).catch(()=>[]),
     base44.asServiceRole.entities.AIModelEvaluation.list('-created_at',25).catch(()=>[])
@@ -47,6 +48,7 @@ export default async function(req:Request){
   if(action==='route_model')return Response.json(routeModel(Array.isArray(body.candidates)?body.candidates.slice(0,20):[],body.policy||{}));
 
   if(action==='speech_route'){
+   if(!admin(user))return Response.json({error:'ADMIN_REQUIRED'},{status:403});
    const providers=await base44.asServiceRole.entities.SpeechProviderState.list('-last_checked_at',50).catch(()=>[]);
    const route=chooseSpeechProvider(providers,{language:txt(body.language,20)||'en',streaming:body.streaming!==false});
    return Response.json(route.selected?{status:'READY',...route}:{status:'SETUP_REQUIRED',...route});

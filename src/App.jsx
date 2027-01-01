@@ -81,6 +81,7 @@ const L3Ops = lazy(() => import('./pages/L3Ops'));
 const VisionBridge = lazy(() => import('./pages/VisionBridge'));
 const VisionHud = lazy(() => import('./pages/VisionHud'));
 import ReleaseGate from './components/ReleaseGate';
+import AdminOnly from './components/AdminOnly';
 import { RELEASE_FLAGS } from './lib/releaseFlags';
 
 // Shown while a lazily-split route chunk loads. Only Home stays in the eager
@@ -155,7 +156,7 @@ const AuthenticatedApp = () => {
           <Route path="/settings" element={<Settings />} />
           <Route path="/drive" element={<DrivingMode />} />
           <Route path="/brand" element={<Brand />} />
-          <Route path="/oasis" element={<Oasis />} />
+          <Route path="/oasis" element={<AdminOnly><Oasis /></AdminOnly>} />
           <Route path="/pricing" element={<Pricing />} />
           <Route path="/support" element={<Support />} />
           <Route path="/gigs" element={<GigTasks />} />
