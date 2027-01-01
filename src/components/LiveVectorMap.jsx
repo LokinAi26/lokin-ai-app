@@ -1227,6 +1227,7 @@ export default function LiveVectorMap({
     // ResizeObserver for the map container (assigned in start(), torn down in
     // the cleanup below — so it must live in this effect's scope).
     let containerObserver = null;
+    let containerResizeFrame = 0;
     // Honest retail data-service status (error pill, auto-retrying).
     const offRetailStatus = retailExtrusion.onStatus(setRetailStatus);
 
@@ -1315,12 +1316,17 @@ export default function LiveVectorMap({
         try {
           const containerEl = containerRef.current;
           if (containerEl && typeof ResizeObserver !== "undefined") {
+            // Resize on the next frame: resizing inside the callback changes layout
+            // mid-delivery and raises "ResizeObserver loop" errors.
             containerObserver = new ResizeObserver(() => {
-              try {
-                if (mapRef.current) mapRef.current.resize();
-              } catch {
-                // Map may be mid-teardown; the next observation retries.
-              }
+              cancelAnimationFrame(containerResizeFrame);
+              containerResizeFrame = requestAnimationFrame(() => {
+                try {
+                  if (mapRef.current) mapRef.current.resize();
+                } catch {
+                  // Map may be mid-teardown; the next observation retries.
+                }
+              });
             });
             containerObserver.observe(containerEl);
           }
@@ -1511,6 +1517,7 @@ export default function LiveVectorMap({
       } catch {
         // Observer already gone.
       }
+      cancelAnimationFrame(containerResizeFrame);
       if (forceFullHeightFn) {
         window.removeEventListener("resize", forceFullHeightFn);
         window.removeEventListener("orientationchange", forceFullHeightFn);

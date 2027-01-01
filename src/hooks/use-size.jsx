@@ -15,13 +15,20 @@ export function useSize(ref) {
     const rect = element.getBoundingClientRect()
     setSize({ width: rect.width, height: rect.height })
 
+    // Update on the next frame: re-rendering inside the callback can change
+    // layout mid-delivery and raise "ResizeObserver loop" errors.
+    let frame = 0
     const observer = new ResizeObserver(([entry]) => {
       const { width, height } = entry.contentRect
-      setSize({ width, height })
+      cancelAnimationFrame(frame)
+      frame = requestAnimationFrame(() => setSize({ width, height }))
     })
 
     observer.observe(element)
-    return () => observer.disconnect()
+    return () => {
+      observer.disconnect()
+      cancelAnimationFrame(frame)
+    }
   }, [ref])
 
   return size
