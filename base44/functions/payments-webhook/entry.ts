@@ -12,6 +12,7 @@
 
 import { createClientFromRequest } from "npm:@base44/sdk@0.8.31";
 import { importSPKI, jwtVerify } from "npm:jose@5.9.6";
+import { checkOrderPayment } from "../../shared/paymentConfirmation.js";
 
 // Wix event types (verbatim from Wix docs).
 const ORDER_APPROVED = "wix.ecom.v1.order_approved";
@@ -102,15 +103,80 @@ Deno.serve(async (req: Request) => {
   }
 });
 
+// Read from Wix with the app's own credentials. Returns null (never throws) when Wix can't answer,
+// so the caller leaves the purchase pending and retriable.
+async function wixGet(url: string): Promise<any | null> {
+  const apiKey = Deno.env.get("WIX_CHECKOUT_API_KEY");
+  const siteId = Deno.env.get("WIX_CHECKOUT_SITE_ID");
+  if (!apiKey || !siteId) {
+    console.error("payments-webhook: Wix payment config not set");
+    return null;
+  }
+  try {
+    const res = await fetch(url, {
+      headers: { "Authorization": apiKey, "wix-site-id": siteId },
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) {
+      console.error("payments-webhook: Wix lookup failed", { url, status: res.status, body: (await res.text()).slice(0, 500) });
+      return null;
+    }
+    return await res.json();
+  } catch (err) {
+    console.error("payments-webhook: Wix lookup error", { url, err });
+    return null;
+  }
+}
+
+function findSubscriptionId(order: any): string | undefined {
+  return (order?.lineItems ?? [])
+    .map((li: any) => li?.subscriptionInfo?.id)
+    .find((id: any) => !!id);
+}
+
+// Returns the order that proves payment, or null while payment is unconfirmed.
+async function confirmPayment(purchase: any, eventOrder: any): Promise<any | null> {
+  let order = eventOrder;
+  let result = checkOrderPayment(purchase, order);
+
+  if (result === "unconfirmed" && eventOrder?.id) {
+    // The event is a snapshot and never changes on retries, so ask Wix for the order as it is now.
+    const current = (await wixGet(`https://www.wixapis.com/ecom/v1/orders/${encodeURIComponent(eventOrder.id)}`))?.order;
+    if (current?.id === eventOrder.id) {
+      order = current;
+      result = checkOrderPayment(purchase, order);
+    }
+  }
+
+  if (result === "paid") return order;
+
+  if (result === "trial") {
+    const subscriptionId = findSubscriptionId(order) ?? findSubscriptionId(eventOrder);
+    const subscription = subscriptionId
+      ? (await wixGet(`https://www.wixapis.com/payments/base44/v1/subscriptions/${encodeURIComponent(subscriptionId)}`))?.subscription
+      : null;
+    if (subscription?.id === subscriptionId && subscription?.status === "ACTIVE") return order;
+  }
+
+  console.error("payments-webhook: payment not confirmed, access not granted", {
+    purchaseId: purchase.id,
+    orderId: eventOrder?.id,
+    result,
+    status: order?.status,
+    paymentStatus: order?.paymentStatus,
+    total: order?.priceSummary?.total?.amount,
+    currency: order?.currency,
+    expectedAmount: purchase.amount,
+    expectedInitialAmount: purchase.initialAmountDue ?? null,
+    expectedCurrency: purchase.currency,
+  });
+  return null;
+}
+
 async function handleOrderApproved(db: any, eventData: any): Promise<Response> {
   const order = extractOrder(eventData);
   const checkoutId: string | undefined = order?.checkoutId;
   const orderId: string | undefined = order?.id;
-  // Subscription id (if any) — persisted below so SUBSCRIPTION_CANCELED/EXPIRED can later
-  // resolve this purchase by subscriptionId and revoke access.
-  const subscriptionId: string | undefined = (order?.lineItems ?? [])
-    .map((li: any) => li?.subscriptionInfo?.id)
-    .find((id: any) => !!id);
 
   if (!checkoutId) {
     // Nothing to correlate on. Acknowledge to stop retries; log for investigation.
@@ -137,6 +203,15 @@ async function handleOrderApproved(db: any, eventData: any): Promise<Response> {
     console.log("payments-webhook: purchase already terminal, skipping", { checkoutId, status: purchase.status });
     return new Response("OK", { status: 200 });
   }
+
+  // PAYMENT CHECK: nothing below runs until the money (or an active free trial) is confirmed.
+  // A 500 leaves the purchase pending and makes Wix retry.
+  const confirmedOrder = await confirmPayment(purchase, order);
+  if (!confirmedOrder) return new Response("Payment not confirmed yet", { status: 500 });
+
+  // Subscription id (if any) — persisted below so SUBSCRIPTION_CANCELED/EXPIRED can later
+  // resolve this purchase by subscriptionId and revoke access.
+  const subscriptionId = findSubscriptionId(confirmedOrder) ?? findSubscriptionId(order);
 
   // The buyer's email: from create-checkout if they were signed in, otherwise from the Wix order
   // (the only identity an anonymous buyer has). Persisted below and used by the grant block.
@@ -202,7 +277,7 @@ async function handleOrderApproved(db: any, eventData: any): Promise<Response> {
                 const uRows = await db.entities.User.filter({ id: uid });
                 const u = uRows?.[0];
                 if (u?.email) {
-                  await base44.asServiceRole.integrations.Core.SendEmail({
+                  await db.integrations.Core.SendEmail({
                     to: u.email,
                     subject: "New LOKIN Green order available",
                     body: `A new cannabis delivery order just dropped into your queue.\n\nPickup: ${co.dispensary || "dispensary"}\nDrop-off: ${co.delivery_address || "pending"}\n\nOpen LOKIN → Green Delivery to accept it before another driver does.`,
@@ -216,7 +291,9 @@ async function handleOrderApproved(db: any, eventData: any): Promise<Response> {
         console.warn("payments-webhook: cannabis order not found for checkout id", { checkoutId: purchase.checkoutSessionId });
       }
     } catch (e) {
+      // Rethrow so the purchase stays pending and Wix retries; the steps above are safe to re-run.
       console.error("payments-webhook: cannabis grant failed", e);
+      throw e;
     }
   } else {
     // Subscription plan: `plan` is a custom field on User (enum free/pro/elite). `update` is

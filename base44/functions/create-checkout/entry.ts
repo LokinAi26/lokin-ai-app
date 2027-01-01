@@ -73,9 +73,11 @@ Deno.serve(async (req: Request) => {
     // Resolve what is being bought AND its price SERVER-SIDE. NEVER trust a price sent by the
     // client — a buyer can tamper the request body and pay any amount. Two paths:
     //   1) Subscription plan: client sends only a productId; price resolved from the catalog below.
-    //   2) Cannabis order: client sends a cannabisOrderId; we recompute the total from the stored
-    //      CannabisOrder line items (asServiceRole, authoritative) and build a Wix cart from them.
-    const cannabisOrderId = String(body.cannabisOrderId ?? "");
+    //   2) Cannabis order: client sends product ids, quantities and delivery details. Prices come
+    //      from the admin-only CannabisProduct catalog, and the order record is created here, so a
+    //      buyer can never set a price or payment status or attach someone else's order.
+    const cannabisRequest = body.cannabisOrder && typeof body.cannabisOrder === "object" ? body.cannabisOrder : null;
+    let cannabisOrder: any = null;
     let productId: string;
     let productName: string;
     let price: string;            // per-unit price (subscription path)
@@ -86,25 +88,17 @@ Deno.serve(async (req: Request) => {
     let postFlowPath: string;
     let cartItems: Array<{ name: string; quantity: number; price: string; subscriptionInfo?: any }>;
 
-    if (cannabisOrderId) {
-      // Cannabis order — authoritative price from the stored order. asServiceRole bypasses RLS so
-      // an anonymous buyer's order can still be resolved and charged.
-      const coRows = await base44.asServiceRole.entities.CannabisOrder.filter({ id: cannabisOrderId });
-      const co = coRows?.[0];
-      if (!co) return new Response(JSON.stringify({ error: "Order not found" }), { status: 404 });
-      // A signed-in user may only attach a checkout to their own order.
-      // (Anonymous checkout is intentional; order IDs are unguessable UUIDs.)
-      if (appUser && co.created_by_id && co.created_by_id !== String(appUser.id) && appUser.role !== 'admin') {
-        return new Response(JSON.stringify({ error: "Order not found" }), { status: 404 });
-      }
-      if (co.payment_status === "paid") return new Response(JSON.stringify({ error: "Order already paid" }), { status: 409 });
-      if (!co.age_verified) return new Response(JSON.stringify({ error: "Age confirmation required" }), { status: 403 });
+    if (cannabisRequest) {
+      const field = (value: unknown, max: number) => String(value ?? "").trim().slice(0, max);
+      if (cannabisRequest.age_verified !== true) return new Response(JSON.stringify({ error: "Age confirmation required" }), { status: 403 });
+      const deliveryAddress = field(cannabisRequest.delivery_address, 300);
+      if (!deliveryAddress) return new Response(JSON.stringify({ error: "Delivery address required" }), { status: 400 });
 
       // Regulated-commerce fail-closed gate. Cannabis checkout is disabled unless an admin has
       // explicitly enabled licensed sales, delivery, and payments for the order's delivery state.
       // This keeps the storefront usable as a demo/marketplace shell without accidentally turning
       // on regulated sales in an unapproved market or with an ineligible payment provider.
-      const deliveryState = String(co.delivery_state || "").trim().toUpperCase();
+      const deliveryState = field(cannabisRequest.delivery_state, 20).toUpperCase();
       if (!deliveryState) return new Response(JSON.stringify({ error: "Delivery state required" }), { status: 400 });
       const marketRows = await base44.asServiceRole.entities.CannabisMarketConfig.filter({ state: deliveryState, enabled: true });
       const market = marketRows?.find((m: any) => m.licensed_sales_enabled && m.delivery_enabled && m.payments_enabled);
@@ -112,13 +106,41 @@ Deno.serve(async (req: Request) => {
         return new Response(JSON.stringify({ error: "LOKIN Green checkout is not enabled for this market yet" }), { status: 403 });
       }
 
-      const items: any[] = Array.isArray(co.items) ? co.items : [];
-      if (!items.length) return new Response(JSON.stringify({ error: "Empty order" }), { status: 400 });
-      cartItems = items.map((it: any) => ({
-        name: String(it.name || "LOKIN Green item").slice(0, 255),
-        quantity: Math.max(1, Math.min(100, Number(it.qty) || 1)),
-        price: Number(it.price).toFixed(2),
+      const requested: any[] = Array.isArray(cannabisRequest.items) ? cannabisRequest.items : [];
+      const quantities = new Map<string, number>();
+      for (const it of requested) {
+        const id = String(it?.id ?? "");
+        const qty = Number(it?.qty);
+        if (!id || quantities.has(id) || !Number.isInteger(qty) || qty < 1 || qty > 100) {
+          return new Response(JSON.stringify({ error: "Invalid cart" }), { status: 400 });
+        }
+        quantities.set(id, qty);
+      }
+      if (!quantities.size || quantities.size > 50) return new Response(JSON.stringify({ error: "Invalid cart" }), { status: 400 });
+
+      const products: any[] = await base44.asServiceRole.entities.CannabisProduct.filter({ id: { $in: [...quantities.keys()] } }, "-created_date", 50);
+      const available = products.filter((p: any) => p.active !== false && Number(p.price) > 0);
+      if (available.length !== quantities.size) {
+        return new Response(JSON.stringify({ error: "An item in your cart is no longer available. Remove it and try again." }), { status: 409 });
+      }
+      cartItems = available.map((p: any) => ({
+        name: String(p.name).slice(0, 255),
+        quantity: quantities.get(p.id)!,
+        price: Number(p.price).toFixed(2),
       }));
+      cannabisOrder = {
+        buyer_user_id: appUser?.id ?? null,
+        items: available.map((p: any) => ({ id: p.id, name: p.name, price: Number(p.price), unit: p.unit, qty: quantities.get(p.id) })),
+        dispensary: available[0].dispensary || "LOKIN Green",
+        delivery_address: deliveryAddress,
+        delivery_state: deliveryState,
+        apt: field(cannabisRequest.apt, 50),
+        customer_name: field(cannabisRequest.customer_name, 120),
+        customer_phone: field(cannabisRequest.customer_phone, 40),
+        discreet: cannabisRequest.discreet !== false,
+        age_verified: true,
+        status: "placed",
+      };
       productId = "cannabis_order";
       productName = "LOKIN Green Order";
       price = "0";              // not used for cannabis; total derived from cartItems
@@ -163,7 +185,7 @@ Deno.serve(async (req: Request) => {
     }
     // ===== END APP-SPECIFIC =====
 
-    const total = cannabisOrderId
+    const total = cannabisOrder
       ? cartItems.reduce((s, it) => s + Number(it.price) * it.quantity, 0)
       : parseFloat(price) * quantity;
     if (!(total >= 0.5)) {
@@ -226,21 +248,21 @@ Deno.serve(async (req: Request) => {
       quantity,
       // Charged total (unit price × quantity), so the record matches what Wix charged.
       amount: total.toFixed(2),
+      // A free-trial plan charges nothing today; the webhook checks for this zero amount.
+      ...(subscriptionInfo?.subscriptionSettings?.freeTrialPeriod ? { initialAmountDue: "0.00" } : {}),
       currency,
     });
 
-    // ===== APP-SPECIFIC: link a cannabis order to this checkout session =====
+    // ===== APP-SPECIFIC: save the cannabis order against this checkout session =====
     // The webhook resolves the CannabisOrder by checkout_session_id to mark it paid and spawn the
-    // dispatch MerchantOrder. asServiceRole so an anonymous buyer's order can be linked.
-    if (cannabisOrderId) {
-      try {
-        await base44.asServiceRole.entities.CannabisOrder.update(cannabisOrderId, {
-          checkout_session_id: checkoutSessionId,
-          payment_status: "awaiting_payment",
-        });
-      } catch (e) {
-        console.error("create-checkout: cannabis order link failed", e);
-      }
+    // dispatch MerchantOrder. If this fails, the buyer is never sent to pay.
+    if (cannabisOrder) {
+      await base44.asServiceRole.entities.CannabisOrder.create({
+        ...cannabisOrder,
+        total: Number(total.toFixed(2)),
+        checkout_session_id: checkoutSessionId,
+        payment_status: "awaiting_payment",
+      });
     }
     // ===== END APP-SPECIFIC =====
 

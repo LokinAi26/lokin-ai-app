@@ -40,6 +40,10 @@
       "type": "string",
       "description": "Charged amount in major units, e.g. \"19.99\"."
     },
+    "initialAmountDue": {
+      "type": "string",
+      "description": "Amount due at checkout for plans with a free trial (\"0.00\"). Empty for all other purchases."
+    },
     "currency": {
       "type": "string"
     },

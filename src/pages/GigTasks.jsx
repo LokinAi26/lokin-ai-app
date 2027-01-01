@@ -53,7 +53,7 @@ export default function GigTasks() {
         });
       }
     } catch (e) {
-      if (!quiet) toast({ title: "Live scan failed", description: e.message, variant: "destructive" });
+      if (!quiet) toast({ title: "Live scan failed", description: e.response?.data?.error || e.message, variant: "destructive" });
     } finally {
       setScanning(false);
     }

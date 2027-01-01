@@ -8,9 +8,11 @@
 import { invokeLLMWithAdmission } from '../../shared/ecosystemAdmission.js';
 import { createClientFromRequest } from 'npm:@base44/sdk@0.8.40';
 import { hasInternalJobKey } from '../../shared/internalJobKey.ts';
+import { scanLimitResponse } from '../../shared/scanLimit.ts';
 
 const DEFAULT_REGION = 'Hampton Roads, VA';
 const MAX_DEALS = 12;
+const REGION_PATTERN = /^\p{L}[\p{L} .'-]{1,39}(, ?[\p{L} .]{2,20})?$/u;
 
 function buildPrompt(region: string) {
   return `You are LOKIN AI's local fuel-discovery engine. Search the public web NOW (Google search) for CURRENT, VERIFIABLE gas price and discount information for drivers in and around ${region}.
@@ -60,7 +62,13 @@ export default async function(req: Request) {
     const jobKeyOk = await hasInternalJobKey(req, body);
     if (!jobKeyOk && !user) return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
 
-    const region = String(body?.region || DEFAULT_REGION).trim().slice(0, 160) || DEFAULT_REGION;
+    // The region goes into the AI prompt, so only a plain place name is accepted.
+    const region = String(body?.region || '').trim() || DEFAULT_REGION;
+    if (!REGION_PATTERN.test(region)) {
+      return Response.json({ ok: false, error: 'Set your region to a city and state, like "Norfolk, VA".' }, { status: 400 });
+    }
+    const limited = await scanLimitResponse(base44, req, 'fuel', user, jobKeyOk);
+    if (limited) return limited;
     const llm = await invokeLLMWithAdmission(base44, {
       prompt: buildPrompt(region),
       add_context_from_internet: true,

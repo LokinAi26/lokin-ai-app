@@ -1,25 +1,50 @@
 {
   "name": "CannabisOrder",
   "type": "object",
+  "description": "Created only by create-checkout, with prices from the CannabisProduct catalog",
   "properties": {
     "buyer_user_id": {
-      "type": "string"
+      "type": "string",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "items": {
       "type": "array",
       "items": {
         "type": "object"
       },
-      "default": []
+      "default": [],
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "total": {
       "type": "number",
-      "default": 0
+      "default": 0,
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "dispensary": {
       "type": "string"
     },
     "delivery_address": {
+      "type": "string"
+    },
+    "delivery_state": {
       "type": "string"
     },
     "apt": {
@@ -59,13 +84,34 @@
         "paid",
         "refunded"
       ],
-      "default": "pending"
+      "default": "pending",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "checkout_session_id": {
-      "type": "string"
+      "type": "string",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "driver_user_id": {
-      "type": "string"
+      "type": "string",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     },
     "notes": {
       "type": "string"
@@ -98,13 +144,12 @@
       ]
     },
     "create": {
-      "data.buyer_user_id": "{{user.id}}"
+      "user_condition": {
+        "role": "admin"
+      }
     },
     "update": {
       "$or": [
-        {
-          "data.buyer_user_id": "{{user.id}}"
-        },
         {
           "data.driver_user_id": "{{user.id}}"
         },

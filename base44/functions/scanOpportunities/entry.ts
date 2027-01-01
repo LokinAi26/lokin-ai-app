@@ -6,6 +6,7 @@ import { invokeLLMWithAdmission } from '../../shared/ecosystemAdmission.js';
 import { createClientFromRequest } from "npm:@base44/sdk@0.8.62";
 import { admitEcosystemOperation } from "../../shared/ecosystemAdmission.js";
 import { hasInternalJobKey } from "../../shared/internalJobKey.ts";
+import { scanLimitResponse } from "../../shared/scanLimit.ts";
 import { safeOpportunityUrl, candidateKey, contextualEvidence, isSpecificSource, listingLinksTo } from "../../shared/opportunitySourcePolicy.js";
 
 const DEFAULT_REGION = "Hampton Roads, Virginia";
@@ -239,6 +240,8 @@ export default async function(req: Request) {
     if (!jobKeyOk && !user) return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
     if ((body?.scheduled === true || body?.mode === "recheck") && !jobKeyOk && user?.role !== "admin") return Response.json({ ok: false, error: "Forbidden" }, { status: 403 });
     if (body?.mode === "recheck") return await recheck(base44);
+    const limited = await scanLimitResponse(base44, req, "opportunities", user, jobKeyOk);
+    if (limited) return limited;
     await admitEcosystemOperation(base44, { sourceApp:'LOKIN AI', domain:'opportunities', type:'provider_sync', operation:'opportunity_source_scan', priority:45, estimatedMs:15000, background:body?.scheduled === true, tags:['provider','scheduled','ingestion'] });
 
     const region = DEFAULT_REGION;

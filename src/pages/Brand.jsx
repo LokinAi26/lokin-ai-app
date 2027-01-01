@@ -5,6 +5,7 @@ import GearShowcase from "@/components/GearShowcase";
 import CommerceConnections from "@/components/CommerceConnections";
 import CommerceCommandCenter from "@/components/CommerceCommandCenter";
 import MyLokinOrders from "@/components/MyLokinOrders";
+import { useAuth } from "@/lib/AuthContext";
 
 const PALETTE = [
   { name: "LOKIN Green™", hex: "#8FE44E", text: "text-black" },
@@ -36,6 +37,8 @@ const VALUES = [
 const PRINTFUL_STORE_ID = "";
 
 export default function Brand() {
+  const { user } = useAuth();
+  const isAdmin = user?.role === "admin";
   return (
     <div className="p-4 space-y-6 pb-8">
       <div>
@@ -142,11 +145,11 @@ export default function Brand() {
         </div>
       </div>
 
-      {/* Commerce health — live status for Printful, Printify, Shopify and Gmail */}
-      <CommerceConnections />
+      {/* Admin-only commerce health — live status for Printful, Printify, Shopify and Gmail */}
+      {isAdmin && <CommerceConnections />}
 
       {/* Consolidated admin-only order + fulfillment intelligence */}
-      <CommerceCommandCenter />
+      {isAdmin && <CommerceCommandCenter />}
 
       {/* In-app LOKIN gear collection — every card represents an individual sellable product */}
       <div className="rounded-2xl border border-primary/20 bg-primary/[0.04] p-4">

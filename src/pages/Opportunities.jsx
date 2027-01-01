@@ -67,7 +67,7 @@ export default function Opportunities() {
       await load();
     } catch (e) {
       console.error(e);
-      setError("Live scan failed. Please retry.");
+      setError(e.response?.status === 429 && e.response.data?.error ? e.response.data.error : "Live scan failed. Please retry.");
     } finally {
       setScanning(false);
     }

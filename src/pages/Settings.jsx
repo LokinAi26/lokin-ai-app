@@ -19,7 +19,7 @@ import OpenAICreditUsageGuardian from "@/components/OpenAICreditUsageGuardian";
 import { getAiConsent, setAiConsent } from "@/lib/aiConsent";
 
 export default function Settings() {
-  const { refreshUser } = useAuth();
+  const { user, refreshUser } = useAuth();
   const [prefs, setPrefs] = useState(null);
   const [form, setForm] = useState(null);
   const [saved, setSaved] = useState(false);
@@ -263,7 +263,7 @@ export default function Settings() {
 
       <OpenAICreditUsageGuardian />
 
-      <CommerceCredentials />
+      {user?.role === "admin" && <CommerceCredentials />}
 
       <InventoryMonitor />
 

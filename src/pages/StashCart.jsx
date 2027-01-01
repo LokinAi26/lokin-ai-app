@@ -2,14 +2,12 @@ import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { Minus, Plus, Trash2, ShoppingBag, Leaf, ShieldCheck } from "lucide-react";
 import { base44 } from "@/api/base44Client";
-import { useAuth } from "@/lib/AuthContext";
 import { useToast } from "@/components/ui/use-toast";
 
 function readCart() { try { return JSON.parse(localStorage.getItem("lokin_green_cart") || "[]"); } catch { return []; } }
 function saveCart(c) { localStorage.setItem("lokin_green_cart", JSON.stringify(c)); window.dispatchEvent(new Event("lokin_green_cart")); }
 
 export default function StashCart() {
-  const { refreshUser } = useAuth();
   const { toast } = useToast();
   const navigate = useNavigate();
   const [items, setItems] = useState(readCart());
@@ -42,32 +40,25 @@ export default function StashCart() {
     if (!ageConfirmed) { toast({ title: "Age confirmation required", description: "You must confirm you are 21+ before regulated checkout.", variant: "destructive" }); return; }
     setPlacing(true);
     try {
-      let user = null;
-      try { user = await refreshUser(); } catch {}
-      const dispensary = [...new Set(items.map((i) => i.dispensary).filter(Boolean))][0] || "LOKIN Green";
-      const order = await base44.entities.CannabisOrder.create({
-        buyer_user_id: user?.id || null,
-        items: items.map((i) => ({ id: i.id, name: i.name, price: i.price, unit: i.unit, qty: i.qty })),
-        total: Number(total.toFixed(2)),
-        dispensary,
-        delivery_address: address.trim(),
-        delivery_state: state.trim().toUpperCase(),
-        apt: apt.trim(),
-        customer_name: name.trim(),
-        customer_phone: phone.trim(),
-        discreet,
-        age_verified: ageConfirmed,
-        status: "placed",
-        payment_status: "pending",
+      // The server looks up prices and creates the order; it only dispatches after payment is approved.
+      const res = await base44.functions.invoke("create-checkout", {
+        cannabisOrder: {
+          items: items.map((i) => ({ id: i.id, qty: i.qty })),
+          delivery_address: address.trim(),
+          delivery_state: state.trim().toUpperCase(),
+          apt: apt.trim(),
+          customer_name: name.trim(),
+          customer_phone: phone.trim(),
+          discreet,
+          age_verified: ageConfirmed,
+        },
       });
-      // Start Base44 Payments checkout — the order only dispatches after payment is approved.
-      const res = await base44.functions.invoke("create-checkout", { cannabisOrderId: order.id });
       const redirectUrl = res?.data?.redirectUrl || res?.redirectUrl;
       if (!redirectUrl) throw new Error("Checkout could not be started");
       saveCart([]);
       window.location.href = redirectUrl;
     } catch (e) {
-      toast({ title: "Checkout failed", description: e.message, variant: "destructive" });
+      toast({ title: "Checkout failed", description: e.response?.data?.error || e.message, variant: "destructive" });
     } finally { setPlacing(false); }
   }
 

@@ -1,4 +1,6 @@
 {
+  "name": "User",
+  "type": "object",
   "properties": {
     "role": {
       "type": "string",
@@ -16,14 +18,19 @@
         "pro",
         "elite"
       ],
-      "default": "free"
+      "default": "free",
+      "rls": {
+        "update": {
+          "user_condition": {
+            "role": "admin"
+          }
+        }
+      }
     }
   },
   "required": [
     "role"
   ],
-  "name": "User",
-  "type": "object",
   "rls": {
     "create": {
       "user_condition": {

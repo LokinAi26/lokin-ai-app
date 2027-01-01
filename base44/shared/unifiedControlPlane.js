@@ -41,6 +41,11 @@ function stateApi(base44) { return base44.asServiceRole.entities.LokinControlSta
 function eventApi(base44) { return base44.asServiceRole.entities.LokinControlEvent; }
 function ownerOf(actor = {}, input = {}) { return text(input.owner_user_id || actor.userId || actor.id, 180); }
 function isAdmin(actor = {}) { return text(actor.role).toLowerCase() === 'admin' || actor.service === true; }
+// States belong to their owner: one user's write or read never touches another
+// user's state, even with the same key and scope. Admins also reach global (ownerless) states.
+function ownerQuery(ownerUserId, actor = {}) {
+  return isAdmin(actor) ? { $in:[ownerUserId, '', null] } : ownerUserId;
+}
 function scopeIdentity(row = {}) { return `${text(row.scope).toUpperCase()}:${text(row.scope_id)}`; }
 function expired(row) { return !!row?.expires_at && Number.isFinite(Date.parse(row.expires_at)) && Date.parse(row.expires_at) <= Date.now(); }
 
@@ -97,11 +102,11 @@ export async function putControlState(base44, input = {}, actor = {}) {
   const api = stateApi(base44);
 
   if (idempotencyKey) {
-    const prior = await api.filter({ idempotency_key:idempotencyKey }, '-updated_date', 1).catch(() => []);
+    const prior = await api.filter({ idempotency_key:idempotencyKey, owner_user_id:ownerQuery(ownerUserId, actor) }, '-updated_date', 1).catch(() => []);
     if (prior?.[0]) return { state:prior[0], idempotent:true, created:false, version:prior[0].version, content_sha256:prior[0].content_sha256 };
   }
 
-  const active = await api.filter({ canonical_key:canonicalKey, namespace, scope, scope_id:scopeId, status:'ACTIVE' }, '-updated_date', 100).catch(() => []);
+  const active = await api.filter({ canonical_key:canonicalKey, namespace, scope, scope_id:scopeId, status:'ACTIVE', owner_user_id:ownerQuery(ownerUserId, actor) }, '-updated_date', 100).catch(() => []);
   const distinct = new Set((active || []).map((row) => text(row.content_sha256)).filter(Boolean));
   if (distinct.size > 1) {
     await writeEvent(base44, { canonical_key:canonicalKey, event_type:'CONFLICT', source_app:input.source_app, owner_user_id:ownerUserId, actor_user_id:actor.userId || actor.id, correlation_id:input.correlation_id, result:'FAIL_CLOSED', details:{ active_state_ids:active.map((x) => x.id), hashes:[...distinct] } });
@@ -155,9 +160,13 @@ export async function putControlState(base44, input = {}, actor = {}) {
 export async function resolveControlState(base44, input = {}, actor = {}) {
   const canonicalKey = normalizeCanonicalKey(input.canonical_key);
   const namespace = text(input.namespace || 'lokin', 100).toLowerCase();
-  const query = { canonical_key:canonicalKey, namespace, status:'ACTIVE' };
+  // Admins may name another owner; everyone else only ever reads their own.
+  const ownerUserId = isAdmin(actor) ? ownerOf(actor, input) : text(actor.userId || actor.id, 180);
+  const query = { canonical_key:canonicalKey, namespace, status:'ACTIVE', owner_user_id:ownerQuery(ownerUserId, actor) };
   const rows = await stateApi(base44).filter(query, '-updated_date', 200).catch(() => []);
-  const visible = isAdmin(actor) ? rows : rows.filter((row) => text(row.owner_user_id) === text(actor.userId || actor.id));
+  // An owner's state wins over a global one at the same scope.
+  const ownedScopes = new Set(rows.filter((row) => text(row.owner_user_id)).map(scopeIdentity));
+  const visible = rows.filter((row) => text(row.owner_user_id) || !ownedScopes.has(scopeIdentity(row)));
   const resolution = chooseControlState(visible, input.scope_chain || []);
   if (resolution.conflict) {
     await writeEvent(base44, { canonical_key:canonicalKey, event_type:'CONFLICT', source_app:input.source_app, owner_user_id:text(actor.userId || actor.id), actor_user_id:actor.userId || actor.id, result:'FAIL_CLOSED', details:{ conflict_states:resolution.conflict_states } });
@@ -200,7 +209,7 @@ export async function controlPlaneHealth(base44, input = {}, actor = {}) {
   let expiredCount = 0;
   for (const row of visible) {
     if (expired(row)) expiredCount += 1;
-    const key = `${row.canonical_key}|${scopeIdentity(row)}`;
+    const key = `${row.canonical_key}|${scopeIdentity(row)}|${text(row.owner_user_id)}`;
     if (!groups.has(key)) groups.set(key, []);
     groups.get(key).push(row);
   }

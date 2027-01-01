@@ -26,7 +26,8 @@ export default function Fuel() {
       setScanning(d.ok ? `Updated ${d.created + d.updated} local deal${d.created + d.updated === 1 ? "" : "s"} from the web scan` : "Scan failed — try again");
       await load();
     } catch (e) {
-      setScanning("Scan failed — try again");
+      const status = e.response?.status;
+      setScanning((status === 429 || status === 400) && e.response.data?.error ? e.response.data.error : "Scan failed — try again");
     }
     setTimeout(() => setScanning(""), 5000);
   }

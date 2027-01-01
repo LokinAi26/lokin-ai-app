@@ -27,6 +27,7 @@ import { jsonRequest } from "../../shared/printRequest.ts";
  */
 const API = "https://api.printful.com";
 const VALID_ACTIONS = ["addFile", "file", "templates", "template", "mockupTask", "mockupResult", "layoutTemplates", "getWebhook", "setWebhook"];
+const SHARED_READ_ACTIONS = ["templates", "template", "layoutTemplates"];
 
 async function pfGet(path: string, token: string, storeId: string) {
   const headers: Record<string, string> = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
@@ -58,11 +59,10 @@ export default async function (req: Request): Promise<Response> {
 
     const { token, storeId: tokenStoreId, source: tokenSource } = await getEffectiveToken(base44, user, secrets);
     if (!token) return Response.json({ error: "No Printful OAuth connection or PRINTFUL_API_TOKEN configured." }, { status: 500 });
-    // Write actions mutate the Printful store. When the caller has no personal
-    // OAuth connection the shared owner token is used — restrict those actions
-    // to admins or personal-OAuth callers so one user can't hijack the owner's
-    // webhooks or file library.
-    if ((action === "addFile" || action === "setWebhook") && user.role !== "admin" && tokenSource !== "oauth") {
+    // When the caller has no personal OAuth connection the shared owner token is
+    // used. On that token, non-admins only get the product template reads the
+    // in-app store shows; files, mockup tasks and webhooks stay with the owner.
+    if (!SHARED_READ_ACTIONS.includes(action) && user.role !== "admin" && tokenSource !== "oauth") {
       return Response.json({ error: "Admin only" }, { status: 403 });
     }
     const storeId = payload.storeId || tokenStoreId || "";

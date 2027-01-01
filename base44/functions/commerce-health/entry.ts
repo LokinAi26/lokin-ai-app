@@ -19,6 +19,7 @@ export default async function (req) {
   const base44 = createClientFromRequest(req);
   const user = await base44.auth.me();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  if (user.role !== "admin") return Response.json({ error: "Admin only" }, { status: 403 });
     await admitEcosystemOperation(base44, { sourceApp:'LOKIN AI', domain:'provider', type:'provider_request', operation:'commerce_health', priority:35, estimatedMs:5000, realtime:false, background:true, tags:['provider','scheduled'] });
 
   const result = {
