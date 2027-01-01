@@ -39,7 +39,7 @@ export default function DriverReportModal({ open, onClose, item, onSubmit, curre
         driver_latitude: Number(currentCoords.latitude),
         driver_longitude: Number(currentCoords.longitude),
       });
-      toast({ title: "Thanks!", description: "Item location report saved." });
+      toast({ title: "Thanks!", description: "Your report will show once it's confirmed." });
       onClose();
       setAisle("");
       setShelf("");

@@ -11,7 +11,9 @@ import { guardedInvoke } from "@/lib/creditGuardian";
 import useItemLocator from "@/hooks/useItemLocator";
 import GeofenceBanner from "@/components/locator/GeofenceBanner";
 import DriverReportModal from "@/components/locator/DriverReportModal";
+import ItemReportReview from "@/components/locator/ItemReportReview";
 import SharedErrorBoundary from "@/components/SharedErrorBoundary";
+import { useAuth } from "@/lib/AuthContext";
 
 const STEPS = ["SEARCH", "STORE MAP", "AISLE / SHELF"];
 
@@ -35,6 +37,7 @@ function derivePoint(item) {
 }
 
 function LocatorContent() {
+  const { user } = useAuth();
   const [searchParams] = useSearchParams();
   const autoImport = searchParams.get("import") === "1";
   const [query, setQuery] = useState("");
@@ -123,6 +126,7 @@ function LocatorContent() {
     <div className="p-4 space-y-4 pb-8">
       <div className="lokin-kicker lokin-kicker-lime">LOCATOR</div>
       <GeofenceBanner geofenceResult={geofenceResult} onDismiss={dismissGeofence} />
+      {user?.role === "admin" && <ItemReportReview />}
       <div className="rounded-3xl border border-primary/25 lokin-panel radial-fade p-5">
         <div>
           <div className="flex items-center gap-2 text-primary"><PackageSearch className="h-5 w-5"/><span className="text-[11px] tracking-[0.2em] font-display">LOKIN ITEM LOCATOR</span></div>

@@ -13,6 +13,8 @@ export default async function(req: Request) {
     const base44 = createClientFromRequest(req);
     const user = await base44.auth.me();
     if (!user) return Response.json({ ok: false, error: 'Unauthorized' }, { status: 401 });
+    // Rows written here feed the shared capacity limits, so only admins may add them.
+    if (user.role !== 'admin') return Response.json({ ok: false, error: 'Admin only' }, { status: 403 });
 
     const body = await req.json().catch(() => ({}));
     const workloads = Array.isArray(body.workloads)

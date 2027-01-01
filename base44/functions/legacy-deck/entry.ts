@@ -98,7 +98,7 @@ export default async function(req:Request) {
       safe(base44.asServiceRole.entities.DriverPlatformConnection.filter({ user_id:user.id }, "-last_checked_at", 25), []),
       admin ? safe(base44.asServiceRole.entities.OasisProductionJob.filter({ owner_user_id:user.id }, "-created_at", 80), []) : Promise.resolve([]),
       admin ? safe(base44.asServiceRole.entities.LokinSystemPulse.filter({}, "-checked_at", 80), []) : Promise.resolve([]),
-      safe(base44.asServiceRole.entities.EcosystemWorkloadDecision.filter({}, "-decided_at", 200), []),
+      admin ? safe(base44.asServiceRole.entities.EcosystemWorkloadDecision.filter({}, "-decided_at", 200), []) : Promise.resolve([]),
       safe(base44.asServiceRole.entities.LokinVisionTelemetry.filter({ user_id:user.id }, "-last_seen_at", 10), []),
     ]);
 
@@ -120,7 +120,7 @@ export default async function(req:Request) {
     const unhealthyComponents = componentHealth.filter((r:any) => !HEALTHY.has(r.status));
 
     const engineMap = latestBy(workload || [], "engine_id", "decided_at");
-    const engines = ENGINE_IDS.map((id) => {
+    const engines = (admin ? ENGINE_IDS : []).map((id) => {
       const registry:any = ENGINE_REGISTRY[id] || { id, name:id.toUpperCase() };
       const row:any = engineMap[id] || null;
       const rawStatus = clean(row?.status, 40).toLowerCase();

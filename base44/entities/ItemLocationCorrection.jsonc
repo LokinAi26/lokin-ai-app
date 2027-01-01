@@ -1,5 +1,7 @@
 {
+  "name": "ItemLocationCorrection",
   "type": "object",
+  "description": "Driver-reported item location, held until an admin confirms it",
   "properties": {
     "user_id": {
       "type": "string"
@@ -8,6 +10,10 @@
       "type": "string"
     },
     "item_key": {
+      "type": "string",
+      "description": "ID of the LocatorItem this report is about"
+    },
+    "item_name": {
       "type": "string"
     },
     "reported_aisle": {
@@ -31,6 +37,11 @@
         "pending",
         "accepted",
         "rejected"
+      ],
+      "enumColors": [
+        "yellow",
+        "green",
+        "red"
       ]
     },
     "created_at_client": {
@@ -69,6 +80,5 @@
         "role": "admin"
       }
     }
-  },
-  "name": "ItemLocationCorrection"
+  }
 }

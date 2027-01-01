@@ -21,47 +21,35 @@ export default async function reportItemLocation(req: Request) {
     const latitude = finite(body.driver_latitude, "driver_latitude");
     const longitude = finite(body.driver_longitude, "driver_longitude");
     const confidence = clamp(Math.round(finite(body.confidence, "confidence")), 1, 5);
-    const confidenceWeight = confidence / 5;
 
     if (!itemId) return Response.json({ error: "item_id is required" }, { status: 400 });
 
     const item = await base44.asServiceRole.entities.LocatorItem.get(itemId).catch(() => null);
     if (!item?.id) return Response.json({ error: "LocatorItem not found" }, { status: 404 });
 
-    const previousCount = Number(item.driver_reports_count || 0);
-    const previousWeight = Math.max(Number(item.confidence_weight_total || 0), 0);
-    const nextWeight = previousWeight + confidenceWeight;
+    // Reports never touch the shared item directly: an admin confirms them
+    // through reviewItemReport first.
+    const reports = base44.asServiceRole.entities.ItemLocationCorrection;
+    const report = {
+      user_id: String(user.id),
+      store_id: String(item.store || "unknown"),
+      item_key: String(item.id),
+      item_name: String(item.name || ""),
+      reported_aisle: String(body.aisle ?? "").trim().slice(0, 50),
+      reported_shelf: String(body.shelf ?? "").trim().slice(0, 50),
+      map_x: longitude,
+      map_y: latitude,
+      confidence,
+      status: "pending",
+      created_at_client: new Date().toISOString(),
+    };
 
-    const previousMapX = Number(item.map_x);
-    const previousMapY = Number(item.map_y);
-    const observedMapX = longitude;
-    const observedMapY = latitude;
+    // One open report per driver per item: a newer report replaces the older one.
+    const open = await reports.filter({ user_id: report.user_id, item_key: report.item_key, status: "pending" }, "-created_date", 1);
+    const saved = open?.[0] ? await reports.update(open[0].id, report) : await reports.create(report);
 
-    const map_x =
-      Number.isFinite(previousMapX) && nextWeight > 0
-        ? (previousMapX * previousWeight + observedMapX * confidenceWeight) / nextWeight
-        : observedMapX;
-    const map_y =
-      Number.isFinite(previousMapY) && nextWeight > 0
-        ? (previousMapY * previousWeight + observedMapY * confidenceWeight) / nextWeight
-        : observedMapY;
-
-    const updated = await base44.asServiceRole.entities.LocatorItem.update(item.id, {
-      aisle: body.aisle == null ? item.aisle : String(body.aisle).trim().slice(0, 50),
-      shelf: body.shelf == null ? item.shelf : String(body.shelf).trim().slice(0, 50),
-      map_x,
-      map_y,
-      map_verified: true,
-      driver_reports_count: previousCount + 1,
-      confidence_weight_total: nextWeight,
-      report_count: Number(item.report_count || 0) + 1,
-      last_driver_report: new Date().toISOString(),
-      reported_by: String(user.id),
-      verification: "driver_report",
-    });
-
-    console.log("[reportItemLocation] updated", { driver_id: user.id, item_id: item.id, confidence });
-    return Response.json(updated);
+    console.log("[reportItemLocation] pending", { driver_id: user.id, item_id: item.id, confidence });
+    return Response.json({ ok: true, report_id: saved.id, status: "pending" });
   } catch (error) {
     console.error("[reportItemLocation] failed", error);
     return Response.json({ error: error instanceof Error ? error.message : "Failed to report item location" }, { status: 500 });

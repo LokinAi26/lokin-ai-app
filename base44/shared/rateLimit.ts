@@ -25,6 +25,9 @@ export interface RateLimitOptions {
   key: string;
   limit: number;
   windowMs: number;
+  // Counts against this value instead of the caller's IP. IP headers can be
+  // spoofed, so public writes should also have a limit that doesn't use them.
+  client?: string;
 }
 
 export async function checkRateLimit(
@@ -32,9 +35,9 @@ export async function checkRateLimit(
   req: Request,
   opts: RateLimitOptions
 ): Promise<{ allowed: boolean; retryAfterMs: number }> {
-  const ip = getClientIp(req);
+  const client = opts.client || getClientIp(req);
   const windowId = Math.floor(Date.now() / opts.windowMs);
-  const keyPrefix = `${opts.key}:${ip}`;
+  const keyPrefix = `${opts.key}:${client}`;
   const bucketKey = `${keyPrefix}:${windowId}`;
   const store = base44.asServiceRole.entities.RateLimitBucket;
 

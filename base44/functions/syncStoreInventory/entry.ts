@@ -17,6 +17,7 @@ export default async function syncStoreInventory(req: Request) {
     const base44 = createClientFromRequest(req);
     const user = await base44.auth.me();
     if (!user?.id) return Response.json({ error: "Unauthorized" }, { status: 401 });
+    if (user.role !== "admin") return Response.json({ error: "Admin only" }, { status: 403 });
 
     const body = await req.json().catch(() => ({}));
     const store_api_source = sanitizeSource(body.store_api_source);

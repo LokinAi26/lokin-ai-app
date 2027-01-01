@@ -11,13 +11,24 @@ export default async function(req: Request) {
       return Response.json({ ok: true });
     }
     const base44 = createClientFromRequest(req);
-    const rl = await checkRateLimit(base44, req, { key: "public-support-request", limit: 3, windowMs: 60 * 60 * 1000 });
-    if (!rl.allowed) {
-      return Response.json({ error: "Too many requests. Please try again later." }, { status: 429 });
-    }
     const email = String(body.email || "").trim().slice(0, 320);
     const message = String(body.message || "").trim().slice(0, 4000);
     if (!email || !message || !email.includes("@")) return Response.json({ error: "Valid email and message required" }, { status: 400 });
+
+    // Per IP, then per email, then across everyone. The last limit holds even
+    // when a sender fakes both their IP and email.
+    const windowMs = 60 * 60 * 1000;
+    const limits = [
+      { key: "public-support-request", limit: 3, windowMs },
+      { key: "public-support-request-email", limit: 3, windowMs, client: email.toLowerCase() },
+      { key: "public-support-request-total", limit: 40, windowMs, client: "all" },
+    ];
+    for (const options of limits) {
+      const rl = await checkRateLimit(base44, req, options);
+      if (!rl.allowed) {
+        return Response.json({ error: "Too many requests. Please try again later." }, { status: 429 });
+      }
+    }
     await base44.asServiceRole.entities.PublicSupportRequest.create({
       email,
       message,
